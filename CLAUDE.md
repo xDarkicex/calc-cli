@@ -45,7 +45,7 @@ must still pass.
 | `calc/policy.go` | Allocation-free deterministic policy scanner |
 | `calc/options.go` | `Options`, defaults, validation, mode parsing |
 | `calc/status.go` | `Status` values, sentinel errors, status-to-error mapping |
-| `assets/` | Self-contained README SVG banners, icons, and the illustrative Claude mark |
+| `assets/` | Self-contained README SVG banners and feature icons |
 
 ## Non-negotiable rules
 

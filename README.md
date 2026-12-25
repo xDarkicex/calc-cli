@@ -62,10 +62,6 @@ currency updates, and no assignments or variable definitions.
   <img src="assets/banner-agents.svg" alt="Built for Claude Code and agent tool chains — deterministic math, not a confident guess" width="100%">
 </p>
 
-<p align="center">
-  <img src="assets/claude-logo.svg" alt="Claude" width="72" height="72">
-</p>
-
 Language models are good at deciding *which* math to perform and unreliable at
 performing it in their heads. `calc` is the deterministic oracle you put next
 to the model: the agent turns a question into an expression, the binary returns
