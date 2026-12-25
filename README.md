@@ -1,4 +1,48 @@
-# calc
+<p align="center">
+  <img src="assets/banner.svg" alt="calc — deterministic math and bitwise calculator for agents" width="100%">
+</p>
+
+<p align="center">
+  <strong>Exact math. Verified bitwise. Machine-readable answers for AI agents.</strong><br>
+  <sub>libqalculate under the hood · JSON + JSONL · hard timeouts · zero-alloc hot path</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="assets/icons/exact.svg" width="46" height="46" alt=""><br>
+      <strong>Exact by default</strong><br>
+      <sub>Rationals, big integers, symbolic algebra, calculus, and matrices.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/icons/bitwise.svg" width="46" height="46" alt=""><br>
+      <strong>Bitwise &amp; bases</strong><br>
+      <sub>AND, OR, XOR, shifts, two's complement, hex/oct/bin formatting.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/icons/deterministic.svg" width="46" height="46" alt=""><br>
+      <strong>Deterministic policy</strong><br>
+      <sub>Randomness, wall-clock calls, commands, and assignments are blocked.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="assets/icons/json.svg" width="46" height="46" alt=""><br>
+      <strong>Agent-native JSON</strong><br>
+      <sub>Stable schema, typed errors, JSONL batch mode, exact string results.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/icons/timeout.svg" width="46" height="46" alt=""><br>
+      <strong>Hard bounds</strong><br>
+      <sub>Per-call timeout and size limits; partial timeout results are discarded.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/icons/zeroalloc.svg" width="46" height="46" alt=""><br>
+      <strong>Zero-alloc hot path</strong><br>
+      <sub>Reusable workspaces; benchmark stays at 0 B/op, 0 allocs/op.</sub>
+    </td>
+  </tr>
+</table>
 
 A deterministic math and bitwise calculator for agents, exposed as one Go
 binary with a machine-readable JSON contract. Under the hood it links
@@ -11,6 +55,122 @@ The project intentionally strips away everything that would make answers
 non-deterministic or stateful: no random functions, no wall-clock/date
 functions, no unit parsing, no local definition files, no network access, no
 currency updates, and no assignments or variable definitions.
+
+## Use with Claude Code and other agent tool chains
+
+<p align="center">
+  <img src="assets/banner-agents.svg" alt="Built for Claude Code and agent tool chains — deterministic math, not a confident guess" width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/claude-logo.svg" alt="Claude" width="72" height="72">
+</p>
+
+Language models are good at deciding *which* math to perform and unreliable at
+performing it in their heads. `calc` is the deterministic oracle you put next
+to the model: the agent turns a question into an expression, the binary returns
+a policy-checked JSON answer, and the agent uses that answer instead of
+guessing. It works with Claude Code through the Bash tool, with any agent
+framework that can run a subprocess or call a Go function, and with batch
+pipelines over JSONL.
+
+### Claude Code
+
+Build the binary and make it available on `PATH`:
+
+```sh
+make build
+export PATH="$PWD/bin:$PATH"
+calc "2 + 2"
+```
+
+Then add a short instruction to the project's `CLAUDE.md` (or your global
+instructions) so Claude reaches for the calculator instead of estimating:
+
+```md
+## Math checks
+
+Never do arithmetic, symbolic algebra, or bitwise operations in your head.
+Run `calc --format json "<expression>"` and use the `result` field.
+If `ok` is false, read `error.code` and `error.message`; do not guess
+a result from a failed check. Use `calc batch` for several expressions.
+```
+
+Claude Code can then run expressions directly through Bash:
+
+```sh
+$ calc "integrate(x^2, 0, 1, x)"
+{"ok":true,"expression":"integrate(x^2, 0, 1, x)","result":"1/3","parsed":"integrate(x^2, 0, 1)","approximate":false,"comparison":false,"precision":32,"base":10,"bits":0,"fraction":"auto","angle":"rad"}
+
+$ calc --base 16 --bits 64 "(~0xFF) & 0xFFFFFFFFFFFFFFFF"
+# {"ok":true,...,"result":"0xffffffffffffff00",...}
+
+$ printf '{"id":"a","expr":"2^100"}\n{"id":"b","expr":"factor(x^2-1)"}\n' | calc batch
+```
+
+For multiple checks, prefer `calc batch`: one JSON object per line, options per
+item, stable ordering, and a per-item `exit_code`. For a harness that prefers
+an in-process API, import the `calc` package and call `Engine.Eval` directly
+(see [Library use](#library-use)).
+
+### Other agent tool chains
+
+Any tool-calling agent with shell or subprocess execution can use the same
+contract:
+
+- **Claude Code / terminal agents:** run `calc --format json "<expr>"` through
+  the shell tool and parse stdout; check the process exit code.
+- **OpenAI Agents SDK, LangChain, CrewAI, AutoGen, custom loops:** wrap the
+  CLI as a tool whose input is `expr` plus optional `options`, and whose output
+  is the JSON object. No session setup, no state to reset.
+- **MCP or HTTP bridges:** expose one `eval` method and one `batch` method;
+  each call spawns the CLI or holds a Go `Engine`. Output is already schema'd.
+- **Go agents:** use the importable `calc` package. `Engine` is safe to share
+  across goroutines; give each goroutine its own `Workspace`.
+
+### Why agents get deterministic, correct answers
+
+- **One engine, no token arithmetic.** Every result comes from libqalculate's
+  exact rational/integer arithmetic, symbolic CAS, GMP/MPFR precision, and
+  bitwise implementation — not from model estimation.
+- **A policy gate before evaluation.** Randomness (`rand*`, `montecarlo`),
+  wall-clock/date functions (`now`, `today`, `time`, ...), external commands
+  (`command`), file/plot I/O, session state (`ans`, `save`, `stack`), and
+  assignments (`x=5`, `:=`, `f()=5`) are rejected before libqalculate sees
+  them, even when quoted.
+- **No silent "almost right" results.** Any libqalculate warning or error is
+  fatal. Empty results fail. A timeout returns `timeout` and discards the
+  partial result. The `approximate` flag tells the agent when a decimal was
+  rounded; `parsed` shows how the input was interpreted.
+- **Deterministic by construction.** Locale is ignored, unit parsing is
+  disabled, bundled global definitions are the only definitions loaded, local
+  `~/.qalculate` files and exchange rates are never read, interval arithmetic
+  is disabled, and results depend only on `(expression, options, linked
+  libqalculate version)`.
+- **No precision loss on the wire.** `result` and `parsed` are always JSON
+  strings, so arbitrarily large integers and exact fractions survive JSON
+  parsing. Error codes and exit codes are stable and documented.
+- **Isolated and bounded.** No assignments or hidden session state, a hard
+  timeout on every evaluation, and a process-wide lock around libqalculate so
+  concurrent agent calls cannot corrupt each other. `TestDeterministicRepeats`,
+  `TestBlockedStateDoesNotLeak`, `TestTimeout`, and the policy tests enforce
+  these guarantees.
+
+When an agent receives a failure, it should correct the expression rather than
+guess:
+
+| Response | Agent action |
+| --- | --- |
+| `ok: true`, `approximate: false` | Use `result` directly; it is exact in libqalculate's model. |
+| `ok: true`, `approximate: true` | Use `result`, and account for rounding or raise `--precision`. |
+| `invalid_expression` | Fix the syntax using `error.message`/`parsed`; retry or report the failure. |
+| `blocked_expression` | The construct is intentionally disabled; use `solve(...)` or a supported expression. |
+| `timeout` / `limit_exceeded` | Simplify the expression or adjust the bounded options; never reuse a partial result. |
+| `usage_error` / `backend_error` | Fix the invocation or surface the infrastructure failure; do not fabricate an answer. |
+
+<sub>Claude and the Claude logo are trademarks of Anthropic, PBC. The starburst
+mark in <code>assets/</code> is an illustrative rendering used to identify Claude; this
+project is independent and not affiliated with or endorsed by Anthropic.</sub>
 
 ## Architecture: one cgo binary
 
@@ -41,7 +201,9 @@ calc/options.go, calc/status.go options, limits, statuses, sentinel errors
 
 ## Prerequisites
 
-- Go 1.23 or newer
+- Go 1.27.5 or newer. The `go` directive in `go.mod` pins the minimum; with
+  the default `GOTOOLCHAIN=auto`, older `go` commands automatically download
+  and use Go 1.27.5 instead of building with an EOL toolchain.
 - A C++17 compiler
 - `pkg-config`
 - `libqalculate` development headers and libraries (tested with 5.13.1), plus

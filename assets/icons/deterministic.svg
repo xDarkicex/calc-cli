@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="svg-title">
+  <title id="svg-title">Deterministic policy</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#181C27"/>
+      <stop offset="1" stop-color="#0D1017"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6D0B0"/>
+      <stop offset="0.55" stop-color="#E08A6B"/>
+      <stop offset="1" stop-color="#C96A4E"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="url(#tile)" stroke="#2C3240" stroke-width="1.5"/>
+  <path d="M32 11L49 18V31C49 41 42 49 32 53C22 49 15 41 15 31V18Z" fill="none" stroke="url(#accent)" stroke-width="3.4" stroke-linejoin="round"/>
+  <path d="M22 32L29 39L43 24" fill="none" stroke="#7BD8C4" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

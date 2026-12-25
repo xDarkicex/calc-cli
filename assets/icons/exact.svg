@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="svg-title">
+  <title id="svg-title">Exact math</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#181C27"/>
+      <stop offset="1" stop-color="#0D1017"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6D0B0"/>
+      <stop offset="0.55" stop-color="#E08A6B"/>
+      <stop offset="1" stop-color="#C96A4E"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="url(#tile)" stroke="#2C3240" stroke-width="1.5"/>
+  <path d="M44 17H22L34 32L22 47H44" fill="none" stroke="url(#accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="47" cy="19" r="2.6" fill="#7BD8C4"/>
+  <path d="M44 47V52" stroke="#7BD8C4" stroke-width="2.5" stroke-linecap="round" opacity="0.7"/>
+</svg>

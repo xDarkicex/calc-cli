@@ -45,6 +45,7 @@ must still pass.
 | `calc/policy.go` | Allocation-free deterministic policy scanner |
 | `calc/options.go` | `Options`, defaults, validation, mode parsing |
 | `calc/status.go` | `Status` values, sentinel errors, status-to-error mapping |
+| `assets/` | Self-contained README SVG banners, icons, and the illustrative Claude mark |
 
 ## Non-negotiable rules
 
@@ -288,8 +289,12 @@ Every behavior ships with tests. Minimum expectations:
 - Keep C++ shim functions small by the same standard; use the existing
   `valid_*`, `configure_*`, `collect_messages`, `finish_eval` helpers.
 - Prefer modern Go range loops (`for i := range n`) where they avoid
-  `rangeint` diagnostics, and keep `go.mod` at the lowest Go version the code
-  actually needs.
+  `rangeint` diagnostics.
+- `go.mod` must require a currently supported, security-patched Go release
+  (currently `go 1.27.5`). Do not leave the `go` directive on an EOL version
+  such as 1.23: `GOTOOLCHAIN=auto` only upgrades, so an old local toolchain
+  would build the module with an unpatched standard library. Bump `go.mod`,
+  README prerequisites, and CI together when the supported floor moves.
 
 ### 12. Dependencies, licensing, and code style
 

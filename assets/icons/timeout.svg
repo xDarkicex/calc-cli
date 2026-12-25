@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="svg-title">
+  <title id="svg-title">Bounded evaluation</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#181C27"/>
+      <stop offset="1" stop-color="#0D1017"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6D0B0"/>
+      <stop offset="0.55" stop-color="#E08A6B"/>
+      <stop offset="1" stop-color="#C96A4E"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="url(#tile)" stroke="#2C3240" stroke-width="1.5"/>
+  <rect x="26" y="11" width="12" height="5" rx="2.5" fill="url(#accent)"/>
+  <path d="M32 16V21.5" stroke="url(#accent)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M44 20L47 23" stroke="url(#accent)" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+  <circle cx="32" cy="37" r="15.5" fill="none" stroke="url(#accent)" stroke-width="3.4"/>
+  <path d="M32 37V27" stroke="#F6D0B0" stroke-width="3" stroke-linecap="round"/>
+  <path d="M32 37L40 42" stroke="#7BD8C4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="32" cy="37" r="2.2" fill="#F6D0B0"/>
+</svg>
