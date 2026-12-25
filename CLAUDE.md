@@ -139,10 +139,23 @@ version)`. When adding functionality, preserve every item below:
   - session state: `ans`, `answer`, `ans1`..`ans10`, `save`, `register`,
     `stack`
   - I/O/external: `load`, `export`, `plot`, `command`
-  - assignments/definitions: `:=` anywhere, top-level `identifier =`, and
-    top-level empty-paren function definitions such as `f()=5` (libqalculate
-    rewrites these to `save`). Compound equations such as `x^2=4` and
-    `solve(x=5, x)` remain allowed.
+  - ASCII control bytes other than space/tab/LF/CR are rejected outright
+    (`co\x01mmand`, `x\x01=7`, `n\x01ow`) because libqalculate strips or absorbs
+    them inside names. CR is treated as part of an identifier token, not a
+    space, because libqalculate keeps it in names.
+  - assignments/definitions: `:=` and `=:` anywhere, and top-level bare
+    assignments at a statement start (`x=5`, `a=b`, `y=x^2`, `x=y`, `x==5`,
+    `A=[1,2]`, `f()=5`, `x$=5`, ``x`=5``, `x%=5`, `$=0`, `x=5; 2+2`, `2+2; x=5`).
+    libqalculate's identifier lexer also accepts `$`, `` ` ``, `%`, and CR, so
+    those characters are part of the policy's identifier grammar and banned
+    names are checked per `%`-separated segment (`%now`, `now%`, `x%now`).
+  - Compound equations remain allowed: `x^2=4`, `2*x=4`, `x+y=1`, `x*y=6`,
+    `x+1=2`, `x/(x-1)=2`, and `x=2x`/`x=sin(x)` (a leading built-in unknown
+    `x`/`y`/`z`/`n` referenced on the RHS is an equation). Equations with
+    unknowns that collapse to boolean 0/1 are rejected in the shim with
+    `invalid_expression` instead of returning a misleading numeric result.
+- Add new banned names to `policy.go` **and** `TestBlockedExpressions`. Add an
+  allowed-syntax test when loosening a rule (see `TestAllowedEquations`).
 - Add new banned names to `policy.go` **and** `TestBlockedExpressions`. Add an
   allowed-syntax test when loosening a rule.
 - Do not enable units, local definitions, exchange rates, plotting, or
@@ -237,11 +250,12 @@ Every evaluation is bounded.
 ### 9. Limits stay synchronized
 
 - Go constants in `calc/calc.go` and C macros in `calc/calc_shim.h` must match:
-  8192 expression bytes, 65536 result bytes, 16384 parsed bytes, 4096 warning
-  bytes.
+  8192 expression bytes, 128 nesting levels, 65536 result bytes, 16384 parsed
+  bytes, 4096 warning bytes.
 - `TestShimLimitsMatch` calls `calc_shim_limits` and fails on drift. When
   changing a limit, update Go, C header, C validation messages, README table,
-  and tests together.
+  and tests together. The nesting limit exists because libqalculate's recursive
+  parser stack-overflows on deeply nested brackets (reproducible at ~2674 `[`).
 - Never silently truncate a result. Parsed text may be omitted if over 16 KiB;
   that is the only allowed omission.
 - Options ranges live in `options.go` and are validated in Go **and** in C
@@ -272,6 +286,11 @@ Every behavior ships with tests. Minimum expectations:
   ./...`). New branches need tests, not just high aggregate coverage.
 - Tests must be deterministic and fast. Use short real timeouts only where
   needed; avoid sleeps and wall-clock assertions.
+- Fuzz harnesses live in `calc/fuzz_test.go` (`FuzzEval`, `FuzzEvalWithOptions`,
+  `FuzzPolicy`) and `internal/cli/fuzz_test.go` (`FuzzEvalCLI`, `FuzzBatchEval`,
+  `FuzzBatchRead`, `FuzzParseCLI`). Keep `go test ./...` green with their seeds,
+  and re-run `-fuzz` targets after policy, limit, or shim changes. Do not add
+  the generated `testdata/fuzz` corpus to the repository.
 
 ### 11. Static checks and cyclomatic complexity
 
@@ -329,8 +348,32 @@ Every behavior ships with tests. Minimum expectations:
 - Passing `msecs=0` or manually toggling `startControl` around
   `calculateAndPrint` is unsafe because internal abort paths restart control
   state. Keep the library's own timeout argument and the elapsed-time check.
-- `x=5`, `x := 5`, `A=[1,2]`, and `f()=5` are rewritten to `save(...)` by
-  libqalculate. The policy scanner must reject them before evaluation.
+- `x=5`, `x := 5`, `=:` (e.g. `00=:`, `2+2=:1`), `A=[1,2]`, `f()=5`, `x$=5`,
+  `x%=5`, and `$=0` are rewritten to `save(...)` by libqalculate. The policy
+  scanner must reject them before evaluation. `x=5; x+1` is not a save because
+  the unknown appears later, but `x=5; 2+2` is; the scanner checks the rest of
+  the expression (outside quotes/comments) for the same built-in unknown.
+- ASCII control bytes (`0x01`–`0x1F` except tab/LF/CR, and `0x7F`) are stripped
+  or kept in names by libqalculate (`co\x01mmand`, `n\x01ow`, `x\x0b=5`,
+  `A\r0=`). Reject them before evaluation. CR is part of the identifier token
+  in the policy; `%` is an identifier character and a percent operator separator.
+- Deeply nested brackets crash libqalculate (SIGSEGV around 2674 `[`); enforce
+  `MaxNestingDepth = 128` in both Go and the C shim.
+- Default `--precision` rounds exact integers longer than precision+3 digits
+  into scientific notation with `approximate: true`. The shim re-runs
+  approximate results with `po.preserve_precision = true` and adopts the result
+  only when it is an exact plain integer, so `--precision` still governs
+  approximate/decimal output.
+- An equation with unknowns and no real solution reduces to numeric `0` with
+  `result_is_comparison = false` (e.g. `x^2=-1`). The shim parses the
+  expression and rejects such boolean-collapsed comparisons with
+  `invalid_expression` ("equation has no real solution" / "equation is true for
+  all real values of its unknowns").
+- `--bits` only affects base 2 and base 16 output (binary/hex two's complement
+  and width); base 8/10/36 ignore it. Base 2 without `--bits` auto-pads in
+  byte/word groups.
+- `--base` is output-only in this CLI: `eo.parse_options.base` stays decimal.
+  Input uses `0x`/`0b`/`0o` prefixes.
 - `"now"` and `'now'` resolve to the `now` variable, not a text literal. Scan
   quoted regions in the policy.
 - Unknown identifiers become symbols; with limited implicit multiplication they
@@ -338,10 +381,12 @@ Every behavior ships with tests. Minimum expectations:
   Warnings from suspicious parses are fatal.
 - For radians, set `ANGLE_UNIT_RADIANS` explicitly. `ANGLE_UNIT_NONE` adds
   `rad` units to outputs such as `diff(sin(x), x)` and `atan(1)`.
-- `--base` is output-only in this CLI: `eo.parse_options.base` stays decimal.
-  Input uses `0x`/`0b`/`0o` prefixes.
 - `--bits N` sets `po.binary_bits` and enables both two's-complement flags. It
-  affects formatting only; libqalculate never wraps arithmetic to N bits.
+  affects formatting only; libqalculate never wraps arithmetic to N bits, and
+  only binary/hex output honors it.
+- `comma` is an argument/vector separator: `1,000` is `[1 0]`, not a thousand.
+- Stdin input is read through a limit probe so over-limit input is rejected
+  rather than truncated into a different expression.
 
 ## Final checklist for every change
 

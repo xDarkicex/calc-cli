@@ -193,19 +193,29 @@ func applyFormatFlag(cfg *cliConfig, value string) error {
 	return nil
 }
 
-// detectFormatHint finds --format text even when parsing later fails, so usage
-// errors are rendered in the format the caller asked for.
+// detectFormatHint finds the last --format value even when parsing later
+// fails, so usage errors are rendered in the format the caller asked for.
 func detectFormatHint(args []string) string {
-	for i := range len(args) {
+	hint := formatJSON
+	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
 			break
 		}
-		if args[i] == "--format=text" {
-			return formatText
+		if args[i] == "--format" && i+1 < len(args) {
+			i++
+			hint = knownFormat(args[i], hint)
+			continue
 		}
-		if args[i] == "--format" && i+1 < len(args) && args[i+1] == formatText {
-			return formatText
+		if value, ok := strings.CutPrefix(args[i], "--format="); ok {
+			hint = knownFormat(value, hint)
 		}
 	}
-	return formatJSON
+	return hint
+}
+
+func knownFormat(value, fallback string) string {
+	if value == formatJSON || value == formatText {
+		return value
+	}
+	return fallback
 }

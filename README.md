@@ -255,14 +255,16 @@ calc help                           Help
 
 Flags may appear before or after the expression. Use `--` if an expression
 argument begins with `--`; a negative number such as `-5+3` needs no special
-handling because single-dash tokens are treated as expressions.
+handling because single-dash tokens are treated as expressions. Subcommands
+(`eval`, `batch`, `version`, `help`) are recognized only as the first argument;
+`calc --base 16 eval 255` treats `eval` as part of the expression.
 
 | Flag | Values | Default | Meaning |
 | --- | --- | --- | --- |
 | `--precision N` | 1..4096 | 32 | Significant digits |
 | `--timeout-ms N` | 1..60000 | 2000 | Hard timeout per expression |
 | `--base N` | 2..36 | 10 | Output base (input accepts `0x`, `0b`, `0o`) |
-| `--bits N` | 0, 1..4096 | 0 | Display width and two's-complement formatting |
+| `--bits N` | 0, 1..4096 | 0 | Display width and two's-complement formatting (base 2 and 16) |
 | `--fraction MODE` | `auto`, `decimal`, `rational` | `auto` | Rational/decimal rendering |
 | `--angle MODE` | `rad`, `deg`, `grad` | `rad` | Default trigonometric unit |
 | `--format FORMAT` | `json`, `text` | `json` | Output format (batch is JSONL only) |
@@ -333,6 +335,26 @@ $ bin/calc --base 16 --bits 64 "(~0xFF) & 0xFFFFFFFFFFFFFFFF"
   the echoed `base` field. Prefer `--base 16`.
 - Output is deliberately plain ASCII: `.` decimal point, `,` argument
   separator, `*` and `/` operators, lower-case base digits.
+- Commas separate arguments/vector elements, not digit groups: `1,000` is the
+  vector `[1 0]`, not one thousand. Write `1000`.
+- Exact integers are printed exactly even when longer than `--precision`
+  (`2^128` is the full 39-digit integer). `--precision` governs approximate
+  values and decimal fractions; for example `1.23456789` at precision 5 is
+  `1.2346` (`approximate: true`).
+- Decimal rounding is half-away-from-zero (for example `1.25` at precision 2
+  becomes `1.3`).
+- `solve(...)` and bare equations use libqalculate's default real assumptions.
+  Equations with unknowns that reduce to a constant truth value are rejected:
+  `x^2=-1` and `sin(x)=2` fail with `invalid_expression` and "equation has no
+  real solution"; `x+1=x+1` fails as true for all real values. Use
+  `sqrt(-1)` / `(-1)^0.5` for complex values.
+- `(-8)^(1/3)` returns the principal complex root rather than `-2`.
+- `limit(...)` currently fails with `invalid_expression`: libqalculate reports
+  `limit() is incomplete and unreliable.` as a warning, and warnings are fatal.
+- Symbolic results can be returned unevaluated (for example `0^0` -> `0^0`,
+  `0 mod 0` -> `mod(0,0)`, `(-1)!` -> `factorial(-1)`, or an integral that
+  cannot be evaluated). `approximate: false` does not mean the string is a
+  decimal number; inspect `result` and `parsed`.
 
 ## JSON output contract
 
@@ -377,7 +399,7 @@ per item.
 
 | `error.code` | Exit | When |
 | --- | --- | --- |
-| `invalid_expression` | 1 | Parse error, warning from libqalculate, division by zero, no result |
+| `invalid_expression` | 1 | Parse error, warning from libqalculate, division by zero, no result, equation with no real solution |
 | `blocked_expression` | 1 | Expression uses a disabled nondeterministic/stateful construct or assignment |
 | `limit_exceeded` | 1 | Expression > 8192 bytes or result > 65536 bytes |
 | `timeout` | 3 | Deadline hit; partial results are discarded |
@@ -409,7 +431,7 @@ Request:
 ```
 
 - `expr` is required and must be non-empty after trimming.
-- `id` is optional; any JSON value is echoed back unchanged.
+- `id` is optional; any valid UTF-8 JSON value is echoed back unchanged.
 - `options` is optional and may override `precision`, `timeout_ms`, `base`,
   `bits`, `fraction`, and `angle`. Global CLI flags provide the defaults.
 - Unknown fields are rejected (line-level `usage_error`).
@@ -454,11 +476,21 @@ libqalculate version:
   - Session state: `ans`, `answer`, `ans1`..`ans10`, `save`, `register`,
     `stack`
   - File/plot/external: `load`, `export`, `plot`, `command`
-  - Assignments/definitions: `x=5`, `x = 5`, `x := 5`, `A=[1,2]`, `f()=5`,
-    multi-statement forms such as `x=5; 2+2`
-- Use `solve(x=5, x)` for an equation; compound equations such as `x^2=4` are
-  allowed. Any warning from libqalculate (for example from `x+=1`) still fails
-  as `invalid_expression`.
+  - ASCII control bytes other than tab/LF/CR are rejected outright because
+    libqalculate can strip or absorb them inside names (`co\x01mmand`, `x\x01=7`,
+    `n\x01ow`).
+  - Assignments/definitions: `x=5`, `x = 5`, `a=b`, `y=x^2`, `x=y`, `x==5`,
+    `x := 5`, `x=:`, `A=[1,2]`, `f()=5`, `x$=5`, ``x`=5``, `x%=5`, `$=0`,
+    `x=5; 2+2`, and multi-statement forms such as `x=5; 2+2`.
+- Compound equations are allowed: `x^2=4`, `2*x=4`, `2x=4`, `x+y=1`,
+  `x*y=6`, `x+1=2`, `x/(x-1)=2`, `x=2x`, and `x=sin(x)` (libqalculate treats a
+  leading unknown (`x`, `y`, `z`, `n`) as an equation when the same unknown
+  appears on the right). Use `solve(x=5, x)` for simple assignments.
+- Equations with unknowns that reduce to a constant false/true are rejected
+  with `invalid_expression` ("equation has no real solution" / "equation is
+  true for all real values of its unknowns"); `1=2` and `2<3` still return
+  boolean `0`/`1` because they have no unknowns. Any warning from libqalculate
+  (for example from `x+=1`) still fails as `invalid_expression`.
 
 ## Bitwise semantics
 
@@ -468,19 +500,23 @@ libqalculate works on arbitrary-precision integers. There is no implicit
 - `~x` is `-x-1` (`~0xFF` -> `-256`). Mask explicitly when you need fixed width:
   `(~0xFF) & 0xFFFFFFFFFFFFFFFF`.
 - Left shifts can grow without bound; mask after shifting if needed.
-- `--bits N` controls **display** only: minimum width and two's-complement
-  rendering of negative values, e.g. with `--base 16 --bits 64`:
-  `255` -> `0x00000000000000ff`, `~0xFF` -> `0xffffffffffffff00`. It does not
-  truncate values that exceed N bits, and it does not change operation width.
+- `--bits N` controls **display** only for base 2 and base 16: minimum width
+  and two's-complement rendering of negative values, e.g. with `--base 16
+  --bits 64`: `255` -> `0x00000000000000ff`, `~0xFF` ->
+  `0xffffffffffffff00`. It does not truncate values that exceed N bits, and it
+  does not change operation width. Other bases (8, 10, 36) ignore `--bits`.
 - Output base formatting follows libqalculate: base 16 uses `0x`, base 8 uses a
   leading `0`, base 2 is padded/grouped in four-bit groups
-  (`--base 2 --bits 8 255` -> `1111 1111`).
+  (`--base 2 --bits 8 255` -> `1111 1111`). Without `--bits`, binary output
+  auto-pads to byte/word groups (`1` -> `0000 0001`, `255` ->
+  `0000 0000 1111 1111`); pass `--bits N` to pin the width.
 
 ## Limits
 
 | Limit | Value | Constant |
 | --- | --- | --- |
 | Expression bytes | 8192 | `calc.MaxExpressionBytes` / `CALC_SHIM_MAX_EXPR` |
+| Expression nesting levels | 128 | `calc.MaxNestingDepth` / `CALC_SHIM_MAX_NESTING` |
 | Result bytes | 65536 | `calc.MaxResultBytes` / `CALC_SHIM_MAX_RESULT` |
 | Parsed bytes | 16384 | `calc.MaxParsedBytes` / `CALC_SHIM_MAX_PARSED` |
 | Warning/message bytes | 4096 | `calc.MaxWarningBytes` / `CALC_SHIM_MAX_WARNING` |
@@ -492,7 +528,8 @@ libqalculate works on arbitrary-precision integers. There is no implicit
 The Go and C limits are cross-checked by `TestShimLimitsMatch`. A result that
 does not fit is rejected with `limit_exceeded` (never silently truncated). The
 parsed-expression field is omitted if it does not fit; the result still
-succeeds.
+succeeds. Stdin input longer than the expression limit is rejected rather than
+truncated into a different expression.
 
 ## Library use
 

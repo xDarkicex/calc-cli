@@ -31,12 +31,14 @@ const (
 	MaxResultBytes     = 65536
 	MaxParsedBytes     = 16384
 	MaxWarningBytes    = 4096
+	MaxNestingDepth    = 128
 )
 
 const (
 	resultFlagApproximate uint32 = 1 << 0
 	resultFlagComparison  uint32 = 1 << 1
 	tooLongMessage               = "expression exceeds 8192-byte limit"
+	tooDeepMessage               = "expression exceeds 128 nesting levels"
 	invalidLengthsMessage        = "backend returned invalid buffer lengths"
 	initMessage                  = "libqalculate backend failed to initialize"
 )
@@ -132,10 +134,10 @@ func BackendVersion() string {
 }
 
 // shimLimits exports the C-side compile-time limits for the drift test.
-func shimLimits() (maxExpr, maxResult, maxParsed, maxWarning uint32) {
-	var expr, result, parsed, warning C.uint32_t
-	C.calc_shim_limits(&expr, &result, &parsed, &warning)
-	return uint32(expr), uint32(result), uint32(parsed), uint32(warning)
+func shimLimits() (maxExpr, maxResult, maxParsed, maxWarning, maxNesting uint32) {
+	var expr, result, parsed, warning, nesting C.uint32_t
+	C.calc_shim_limits(&expr, &result, &parsed, &warning, &nesting)
+	return uint32(expr), uint32(result), uint32(parsed), uint32(warning), uint32(nesting)
 }
 
 // Eval evaluates expr with opts and writes output into ws.
@@ -159,6 +161,10 @@ func (e *Engine) Eval(expr string, opts Options, ws *Workspace) (Result, error) 
 	}
 	if len(expr) > MaxExpressionBytes {
 		ws.setWarning(tooLongMessage)
+		return Result{Status: StatusTooLarge, Warning: ws.warningBytes()}, ErrTooLarge
+	}
+	if nestingExceeds(expr) {
+		ws.setWarning(tooDeepMessage)
 		return Result{Status: StatusTooLarge, Warning: ws.warningBytes()}, ErrTooLarge
 	}
 	if err := checkPolicy(expr, ws); err != nil {
@@ -217,4 +223,21 @@ func lengthsFit(ws *Workspace) bool {
 		return false
 	}
 	return int(ws.warningLen) <= len(ws.warning)
+}
+
+// nestingExceeds bounds bracket nesting so libqalculate's recursive parser
+// cannot overflow the stack on untrusted input.
+func nestingExceeds(expr string) bool {
+	depth := 0
+	for i := 0; i < len(expr); i++ {
+		delta := bracketDelta(expr[i])
+		if delta == 0 {
+			continue
+		}
+		depth = max(0, depth+delta)
+		if depth > MaxNestingDepth {
+			return true
+		}
+	}
+	return false
 }

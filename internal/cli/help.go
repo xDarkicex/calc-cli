@@ -20,7 +20,8 @@ Flags (accepted before or after the expression):
   --precision N       Significant digits, 1..4096 (default 32)
   --timeout-ms N      Hard per-expression timeout, 1..60000 ms (default 2000)
   --base N            Output base, 2..36 (default 10). Input uses 0x/0b/0o prefixes.
-  --bits N            Fixed-width/two's-complement formatting, 0=auto or 1..4096
+  --bits N            Fixed-width/two's-complement formatting for base 2 and 16,
+                      0=auto or 1..4096
   --fraction MODE     auto | decimal | rational (default auto)
   --angle MODE        rad | deg | grad (default rad)
   --format FORMAT     json | text (default json; batch always emits JSONL)
@@ -46,7 +47,8 @@ Large results are rejected with limit_exceeded; see README.md for limits,
 determinism policy, and batch JSONL details. Bitwise operators use arbitrary
 precision: ~x is -x-1, so mask explicitly (for example
 "x & 0xFFFFFFFFFFFFFFFF" for a 64-bit result). --bits only changes output
-formatting (width and two's complement display), not operation width.
+formatting (width and two's complement display) for base 2 and base 16, not
+operation width; other bases ignore it.
 
 Examples:
   calc "2 + 2"

@@ -70,14 +70,39 @@ func readExpressionFromStdin(stdin io.Reader) (string, *cliFailure) {
 	if err != nil {
 		return "", &cliFailure{code: "io_error", message: "failed to read expression from stdin: " + err.Error(), exit: ExitIO}
 	}
+	if len(data) == int(stdinExpressionLimit) {
+		more, readErr := stdinHasMore(stdin)
+		if readErr != nil {
+			return "", &cliFailure{code: "io_error", message: "failed to read expression from stdin: " + readErr.Error(), exit: ExitIO}
+		}
+		if more {
+			return "", expressionLimitFailure()
+		}
+	}
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" {
 		return "", &cliFailure{code: "usage_error", message: "no expression provided on stdin", exit: ExitUsage}
 	}
 	if len(trimmed) > calc.MaxExpressionBytes {
-		return "", &cliFailure{code: "limit_exceeded", message: "expression exceeds 8192-byte limit", exit: ExitEval}
+		return "", expressionLimitFailure()
 	}
 	return trimmed, nil
+}
+
+func stdinHasMore(stdin io.Reader) (bool, error) {
+	var probe [1]byte
+	n, err := stdin.Read(probe[:])
+	if n > 0 {
+		return true, nil
+	}
+	if err == nil || err == io.EOF {
+		return false, nil
+	}
+	return false, err
+}
+
+func expressionLimitFailure() *cliFailure {
+	return &cliFailure{code: "limit_exceeded", message: "expression exceeds 8192-byte limit", exit: ExitEval}
 }
 
 func isTerminal(r io.Reader) bool {

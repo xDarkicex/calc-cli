@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <mutex>
@@ -149,6 +150,22 @@ bool valid_settings(const EvalRequest &req) {
 	       req.angle <= CALC_SHIM_ANGLE_GRAD;
 }
 
+bool valid_nesting(const EvalRequest &req) {
+	int depth = 0;
+	for (size_t i = 0; i < req.expr_len; i++) {
+		const char b = req.expr[i];
+		if (b == '(' || b == '[' || b == '{') {
+			depth++;
+			if (depth > static_cast<int>(CALC_SHIM_MAX_NESTING)) {
+				return false;
+			}
+		} else if ((b == ')' || b == ']' || b == '}') && depth > 0) {
+			depth--;
+		}
+	}
+	return true;
+}
+
 bool valid_buffers(const EvalOutput &out) {
 	if (out.result == nullptr || out.parsed == nullptr ||
 	    out.warning == nullptr) {
@@ -228,6 +245,149 @@ bool is_timeout_result(Calculator *calc, const std::string &result) {
 	       result == calc->timedOutString();
 }
 
+bool is_plain_integer(const std::string &s) {
+	if (s.empty()) {
+		return false;
+	}
+	size_t i = 0;
+	if (s[0] == '-' || s[0] == '+') {
+		i = 1;
+	}
+	if (i >= s.size()) {
+		return false;
+	}
+	for (; i < s.size(); i++) {
+		if (s[i] < '0' || s[i] > '9') {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool should_refine_exact(const RunResult &run) {
+	return run.approximate && !run.timed_out && run.message.empty() &&
+	       !run.result.empty();
+}
+
+int remaining_timeout_ms(const std::chrono::steady_clock::time_point &start,
+			 uint32_t timeout_ms) {
+	const auto limit_us = static_cast<int64_t>(timeout_ms) * 1000;
+	const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::steady_clock::now() - start);
+	const int64_t remain_us = limit_us - elapsed.count();
+	if (remain_us < 1000) {
+		return 0;
+	}
+	return static_cast<int>(remain_us / 1000);
+}
+
+// Exact integers (e.g. 2^128) exceed the default display precision and get
+// rounded into scientific notation. Re-run only approximate results with
+// preserve_precision and adopt the output only when it is an exact integer,
+// so --precision still governs decimal/approximate output.
+void refine_exact_result(const EvalRequest &req, const EvaluationOptions &eo,
+			 const PrintOptions &po, RunResult &run,
+			 const std::chrono::steady_clock::time_point &start) {
+	const int remaining = remaining_timeout_ms(start, req.timeout_ms);
+	if (remaining <= 0) {
+		return;
+	}
+	PrintOptions exact_po = po;
+	bool exact_approximate = false;
+	exact_po.is_approximate = &exact_approximate;
+	exact_po.preserve_precision = true;
+	bool exact_comparison = false;
+	std::string exact_parsed;
+	g_calculator->clearMessages();
+	const std::string exact = g_calculator->calculateAndPrint(
+		std::string(req.expr, req.expr_len), remaining, eo, exact_po,
+		AUTOMATIC_FRACTION_OFF, AUTOMATIC_APPROXIMATION_OFF,
+		&exact_parsed, -1, &exact_comparison, false, 0, TAG_TYPE_HTML);
+	const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::steady_clock::now() - start);
+	if (elapsed.count() >= static_cast<int64_t>(req.timeout_ms) * 1000 ||
+	    is_timeout_result(g_calculator, exact)) {
+		run.timed_out = true;
+		return;
+	}
+	std::string exact_message;
+	collect_messages(g_calculator, exact_message);
+	if (!exact_message.empty() || exact_approximate ||
+	    !is_plain_integer(exact)) {
+		return;
+	}
+	run.result = exact;
+	run.parsed = exact_parsed;
+	run.approximate = false;
+}
+
+bool numeric_boolean(const std::string &s, bool *is_true) {
+	if (s.empty()) {
+		return false;
+	}
+	char *end = nullptr;
+	const double value = std::strtod(s.c_str(), &end);
+	if (end == s.c_str()) {
+		return false;
+	}
+	while (*end == ' ' || *end == '\t') {
+		end++;
+	}
+	if (*end != '\0') {
+		return false;
+	}
+	if (value == 0.0) {
+		*is_true = false;
+		return true;
+	}
+	if (value == 1.0) {
+		*is_true = true;
+		return true;
+	}
+	return false;
+}
+
+bool request_has_equals(const EvalRequest &req) {
+	return std::memchr(req.expr, '=', req.expr_len) != nullptr;
+}
+
+bool relation_structure(const MathStructure &m) {
+	return m.isComparison() || m.isLogicalAnd() || m.isLogicalOr() ||
+	       m.isLogicalNot();
+}
+
+bool comparison_with_unknowns(const EvalRequest &req,
+			      const EvaluationOptions &eo) {
+	g_calculator->clearMessages();
+	MathStructure parsed = g_calculator->parse(
+		std::string(req.expr, req.expr_len), eo.parse_options);
+	const bool is_equation =
+		relation_structure(parsed) && parsed.containsUnknowns();
+	g_calculator->clearMessages();
+	return is_equation;
+}
+
+// libqalculate collapses an equation with unknowns and no (real) solution to
+// the boolean 0 with result_is_comparison=false. Surface that as an error
+// instead of returning a misleading numeric zero/one.
+void reject_boolean_equation(const EvalRequest &req,
+			     const EvaluationOptions &eo, RunResult &run) {
+	if (run.timed_out || !run.message.empty() || run.comparison ||
+	    run.result.empty() || !request_has_equals(req)) {
+		return;
+	}
+	bool is_true = false;
+	if (!numeric_boolean(run.result, &is_true)) {
+		return;
+	}
+	if (!comparison_with_unknowns(req, eo)) {
+		return;
+	}
+	run.message =
+		is_true ? "equation is true for all real values of its unknowns"
+			: "equation has no real solution";
+}
+
 void run_calculation(const EvalRequest &req, const EvaluationOptions &eo,
 		     const PrintOptions &po, bool *approximate,
 		     bool *comparison, RunResult &run) {
@@ -247,6 +407,9 @@ void run_calculation(const EvalRequest &req, const EvaluationOptions &eo,
 	run.approximate = *approximate;
 	run.comparison = *comparison;
 	collect_messages(g_calculator, run.message);
+	if (should_refine_exact(run)) {
+		refine_exact_result(req, eo, po, run, start);
+	}
 }
 
 int finish_eval(const EvalOutput &out, const EvalRequest &req,
@@ -300,6 +463,10 @@ int eval_request(const EvalRequest &req, const EvalOutput &out) {
 		return fail(out, CALC_SHIM_ERR_INVALID_ARG,
 			    "invalid evaluation request");
 	}
+	if (!valid_nesting(req)) {
+		return fail(out, CALC_SHIM_ERR_TOO_LARGE,
+			    "expression exceeds 128 nesting levels");
+	}
 	std::lock_guard<std::mutex> lock(g_mutex);
 	if (g_calculator == nullptr) {
 		return fail(out, CALC_SHIM_ERR_INIT,
@@ -314,6 +481,7 @@ int eval_request(const EvalRequest &req, const EvalOutput &out) {
 	g_calculator->setPrecision(static_cast<int>(req.precision));
 	RunResult run;
 	run_calculation(req, eo, po, &approximate, &comparison, run);
+	reject_boolean_equation(req, eo, run);
 	return finish_eval(out, req, run);
 }
 
@@ -364,7 +532,8 @@ extern "C" const char *calc_shim_backend_version(void) {
 }
 
 extern "C" void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
-				 uint32_t *max_parsed, uint32_t *max_warning) {
+				 uint32_t *max_parsed, uint32_t *max_warning,
+				 uint32_t *max_nesting) {
 	if (max_expr != nullptr) {
 		*max_expr = CALC_SHIM_MAX_EXPR;
 	}
@@ -376,6 +545,9 @@ extern "C" void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
 	}
 	if (max_warning != nullptr) {
 		*max_warning = CALC_SHIM_MAX_WARNING;
+	}
+	if (max_nesting != nullptr) {
+		*max_nesting = CALC_SHIM_MAX_NESTING;
 	}
 }
 

@@ -48,6 +48,7 @@ enum {
 #define CALC_SHIM_MAX_RESULT 65536u
 #define CALC_SHIM_MAX_PARSED 16384u
 #define CALC_SHIM_MAX_WARNING 4096u
+#define CALC_SHIM_MAX_NESTING 128u
 
 /* Initialize the process-wide libqalculate Calculator once. The caller must
  * serialize calls (the Go layer holds a process-wide mutex). On failure a
@@ -58,16 +59,17 @@ int calc_shim_init(char *errbuf, size_t errcap);
 /* Version of the linked libqalculate, e.g. "5.13.1". Static storage. */
 const char *calc_shim_backend_version(void);
 
-/* Export the compile-time buffer limits for cross-checking from Go. */
+/* Export the compile-time limits for cross-checking from Go. */
 void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
-		      uint32_t *max_parsed, uint32_t *max_warning);
+		      uint32_t *max_parsed, uint32_t *max_warning,
+		      uint32_t *max_nesting);
 
 /* Evaluate one expression through libqalculate.
  *
- * All output buffers are caller-owned and may be NULL only when their
- * capacity is zero. On success (CALC_SHIM_OK) result/parsed/warning lengths
- * are written and flags_out receives CALC_SHIM_FLAG_*. On failure the status
- * is non-zero, result_len/parsed_len are zero, and warning holds a message
+ * All output buffers are caller-owned and must be non-NULL with positive
+ * capacity. On success (CALC_SHIM_OK) result/parsed/warning lengths are
+ * written and flags_out receives CALC_SHIM_FLAG_*. On failure the status is
+ * non-zero, result_len/parsed_len are zero, and warning holds a message
  * (possibly truncated to warning_cap).
  *
  * No C++ exception is allowed to cross this boundary. */

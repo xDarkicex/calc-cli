@@ -88,6 +88,10 @@ func TestEvalArithmetic(t *testing.T) {
 	runEvalCases(t, []evalCase{
 		{name: "addition", expr: "2+2", result: "4", parsed: "2 + 2"},
 		{name: "exact big integer", expr: "2^100", result: "1267650600228229401496703205376", parsed: "2^100"},
+		{name: "exact integer beyond precision", expr: "2^128", result: "340282366920938463463374607431768211456", parsed: "2^128"},
+		{name: "exact factorial beyond precision", expr: "factorial(50)", result: "30414093201713378043612608166064768844377641568960512000000000000"},
+		{name: "exact long literal", expr: "123456789012345678901234567890123456", result: "123456789012345678901234567890123456"},
+		{name: "exact negative integer beyond precision", expr: "-2^128", result: "-340282366920938463463374607431768211456", parsed: "-(2^128)"},
 		{name: "fraction auto", expr: "1/3", result: "1/3", parsed: "1 / 3"},
 		{name: "decimal fraction", expr: "1/3", tweak: withFraction(FractionDecimal), result: "0.33333333333333333333333333333333", approximate: true},
 		{name: "rational fraction", expr: "0.1+0.2", tweak: withFraction(FractionRational), result: "3/10", parsed: "0.1 + 0.2"},
@@ -96,6 +100,8 @@ func TestEvalArithmetic(t *testing.T) {
 		{name: "factorial", expr: "5!", result: "120", parsed: "factorial(5)"},
 		{name: "irrational approximation", expr: "sqrt(2)", result: "1.4142135623730950488016887242097", parsed: "sqrt(2)", approximate: true},
 		{name: "pi precision 10", expr: "pi", tweak: withPrecision(10), result: "3.141592654", parsed: "pi", approximate: true},
+		{name: "decimal precision still applies", expr: "1.23456789", tweak: withPrecision(5), result: "1.2346", approximate: true},
+		{name: "integer precision ignored", expr: "123456789", tweak: withPrecision(5), result: "123456789"},
 		{name: "gcd", expr: "gcd(48, 18)", result: "6", parsed: "gcd(48, 18)"},
 		{name: "prime test", expr: "isprime(97)", result: "1", parsed: "isprime(97)"},
 		{name: "comparison", expr: "2 < 3", result: "1", parsed: "2 < 3"},
@@ -104,6 +110,23 @@ func TestEvalArithmetic(t *testing.T) {
 		{name: "implicit multiplication", expr: "2x", result: "2*x", parsed: "2 * x"},
 		{name: "mean", expr: "mean(1,2,3,4)", result: "2.5"},
 		{name: "equation in solve", expr: "solve(x=5, x)", result: "5", parsed: "solve(x = 5)"},
+	})
+}
+
+func TestAllowedEquations(t *testing.T) {
+	runEvalCases(t, []evalCase{
+		{name: "product lhs", expr: "2*x=4", result: "x=2", parsed: "(2 * x) = 4", comparison: true},
+		{name: "implicit product lhs", expr: "2x=4", result: "x=2", parsed: "(2 * x) = 4", comparison: true},
+		{name: "sum lhs", expr: "x+y=1", result: "x=1-y", parsed: "(x + y) = 1", comparison: true},
+		{name: "product of unknowns", expr: "x*y=6", result: "x=6/y&&y!=0", parsed: "(x * y) = 6", comparison: true},
+		{name: "self-referential", expr: "x=2x", result: "x=0", parsed: "x = (2 * x)", comparison: true},
+		{name: "shifted", expr: "x+1=2", result: "x=1", parsed: "(x + 1) = 2", comparison: true},
+		{name: "rational", expr: "x/(x-1)=2", result: "x=2", parsed: "(x / (x - 1)) = 2", comparison: true},
+		{name: "nonlinear", expr: "x=sin(x)", result: "x-sin(x)=0", parsed: "x = sin(x radians)", comparison: true},
+		{name: "unary plus", expr: "+x=5", result: "x=5", parsed: "x = 5", comparison: true},
+		{name: "unary minus", expr: "-x=5", result: "x=-5", parsed: "(-x) = 5", comparison: true},
+		{name: "parenthesized", expr: "(x=5)", result: "x=5", parsed: "x = 5", comparison: true},
+		{name: "percent equation", expr: "x %= 5", result: "x=500", parsed: "(x * percent) = 5", comparison: true},
 	})
 }
 
@@ -172,7 +195,23 @@ func TestEvalErrors(t *testing.T) {
 	expectEvalError(t, "# comment", opts, ErrSyntax, StatusSyntax, "no result")
 	expectEvalError(t, "   ", opts, ErrSyntax, StatusSyntax, "")
 	expectEvalError(t, "2+2\x00", opts, ErrBlocked, StatusBlocked, "NUL")
+	expectEvalError(t, "x^2=-1", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "x^2+1=0", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "x^2=-4", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "sin(x)=2", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "abs(x)=-1", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "x=x+1", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "x+1=x+1", opts, ErrSyntax, StatusSyntax, "true for all real values")
+	expectEvalError(t, "x=(x)", opts, ErrSyntax, StatusSyntax, "true for all real values")
+	expectEvalError(t, "x^2=-1==0", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, strings.Repeat("[", MaxNestingDepth+1)+"1", opts, ErrTooLarge, StatusTooLarge, "nesting")
+	expectEvalError(t, strings.Repeat("(", MaxNestingDepth+1)+"1"+strings.Repeat(")", MaxNestingDepth+1), opts, ErrTooLarge, StatusTooLarge, "nesting")
 	expectEvalError(t, strings.Repeat("1", MaxExpressionBytes+1), opts, ErrTooLarge, StatusTooLarge, "8192")
+}
+
+func TestMaxNestingAllowed(t *testing.T) {
+	expr := strings.Repeat("(", MaxNestingDepth) + "1" + strings.Repeat(")", MaxNestingDepth)
+	runEvalCases(t, []evalCase{{name: "at limit", expr: expr, result: "1"}})
 }
 
 func TestResultTooLarge(t *testing.T) {
@@ -265,6 +304,49 @@ func TestBlockedExpressions(t *testing.T) {
 		{"f()=5", "assignment"},
 		{"x=5; 2+2", "assignment"},
 		{"2+2; x=5", "assignment"},
+		{"a=b", "assignment"},
+		{"y=x^2", "assignment"},
+		{"x=y", "assignment"},
+		{"x=2X", "assignment"},
+		{"X=2X", "assignment"},
+		{"x=sin(X)", "assignment"},
+		{`x="x"`, "assignment"},
+		{"x=5 # x", "assignment"},
+		{"x=5, 2", "assignment"},
+		{"x=xy", "assignment"},
+		{"n=5", "assignment"},
+		{"x$=5", "assignment"},
+		{"B$=", "assignment"},
+		{"x`=5", "assignment"},
+		{"x%=5", "assignment"},
+		{"x%=2x", "assignment"},
+		{"x% =5", "assignment"},
+		{"$=0", "assignment"},
+		{"$x=5", "assignment"},
+		{"$$=1", "assignment"},
+		{"`=0", "assignment"},
+		{"x$()=5", "assignment"},
+		{"now%", "now"},
+		{"%now", "now"},
+		{"%now%", "now"},
+		{"x%now", "now"},
+		{"%aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%now", "now"},
+		{"%=", "assignment"},
+		{"%%=0", "assignment"},
+		{"% = 1", "assignment"},
+		{"%5=1", "assignment"},
+		{"%x=1", "assignment"},
+		{"A\r0=", "assignment"},
+		{"00=:", "assignment"},
+		{"2+2=:1", "assignment"},
+		{"1==:2", "assignment"},
+		{"2+2\x01", "control"},
+		{"x\x01=7", "control"},
+		{"n\x01ow", "control"},
+		{`co` + "\x01" + `mmand("ls")`, "control"},
+		{"x\x0b=5", "control"},
+		{"f\x0b()=5", "control"},
+		{"2+2\x7f", "control"},
 	}
 	opts := DefaultOptions()
 	for _, tc := range blocked {
@@ -278,25 +360,20 @@ func TestBlockedStateDoesNotLeak(t *testing.T) {
 	eng := New()
 	ws := NewWorkspace()
 	opts := DefaultOptions()
-	if _, err := eng.Eval("x=5", opts, ws); !errors.Is(err, ErrBlocked) {
-		t.Fatalf("x=5: err = %v, want ErrBlocked", err)
+	attempts := []string{"x=5", `save(5,"q")`, "x\x01=7", "x\x0b=5", "x$=5", `sa` + "\x01" + `ve(9,"q")`}
+	for _, expr := range attempts {
+		if _, err := eng.Eval(expr, opts, ws); !errors.Is(err, ErrBlocked) {
+			t.Fatalf("Eval(%q): err = %v, want ErrBlocked", expr, err)
+		}
 	}
-	if _, err := eng.Eval(`save(5,"q")`, opts, ws); !errors.Is(err, ErrBlocked) {
-		t.Fatalf("save: err = %v, want ErrBlocked", err)
-	}
-	q, err := eng.Eval("q", opts, ws)
-	if err != nil {
-		t.Fatalf("Eval(q): %v", err)
-	}
-	if string(q.Result) == "5" {
-		t.Fatalf("blocked save leaked state: q = %q", q.Result)
-	}
-	x, err := eng.Eval("x+0", opts, ws)
-	if err != nil {
-		t.Fatalf("Eval(x+0): %v", err)
-	}
-	if string(x.Result) == "5" {
-		t.Fatalf("blocked assignment leaked state: x+0 = %q", x.Result)
+	for _, expr := range []string{"q", "x+0", "x$+0"} {
+		res, err := eng.Eval(expr, opts, ws)
+		if err != nil {
+			t.Fatalf("Eval(%q): %v", expr, err)
+		}
+		if string(res.Result) == "5" || string(res.Result) == "9" {
+			t.Fatalf("blocked expression leaked state: %s = %q", expr, res.Result)
+		}
 	}
 }
 

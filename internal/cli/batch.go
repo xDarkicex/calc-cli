@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xDarkicex/calc-cli/calc"
 )
@@ -160,6 +161,9 @@ func decodeBatchItem(line []byte) (batchWireItem, error) {
 	}
 	if err := ensureJSONEOF(dec); err != nil {
 		return item, err
+	}
+	if len(item.ID) > 0 && !utf8.Valid(item.ID) {
+		return item, errors.New("id is not valid UTF-8")
 	}
 	return item, nil
 }

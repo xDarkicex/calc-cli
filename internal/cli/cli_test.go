@@ -146,6 +146,8 @@ func TestRunEvalJSONFlags(t *testing.T) {
 		{name: "negative with terminator", args: []string{"--", "-5+3"}, wantResult: "-2", wantExpr: "-5+3", wantOpts: "auto/rad/10/0/32"},
 		{name: "negative without terminator", args: []string{"-5+3"}, wantResult: "-2", wantExpr: "-5+3", wantOpts: "auto/rad/10/0/32"},
 		{name: "comparison flag", args: []string{"x^2=4"}, wantResult: "x=2||x=-2", wantExpr: "x^2=4", wantOpts: "auto/rad/10/0/32", wantCompare: true},
+		{name: "compound equation", args: []string{"2*x=4"}, wantResult: "x=2", wantExpr: "2*x=4", wantOpts: "auto/rad/10/0/32", wantCompare: true},
+		{name: "exact big integer", args: []string{"2^128"}, wantResult: "340282366920938463463374607431768211456", wantExpr: "2^128", wantOpts: "auto/rad/10/0/32"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,6 +195,26 @@ func TestRunEvalStdin(t *testing.T) {
 	tooLong := strings.Repeat("1", calc.MaxExpressionBytes+1)
 	exit, stdout, _ = runCLI(t, nil, tooLong)
 	checkJSONFailure(t, exit, stdout, ExitEval, "limit_exceeded", "8192")
+
+	leading := strings.Repeat(" ", 8193) + "2+2"
+	exit, stdout, _ = runCLI(t, nil, leading)
+	checkJSONFailure(t, exit, stdout, ExitEval, "limit_exceeded", "8192")
+
+	trailing := strings.Repeat("1", calc.MaxExpressionBytes) + strings.Repeat(" ", 100) + "+1"
+	exit, stdout, _ = runCLI(t, nil, trailing)
+	checkJSONFailure(t, exit, stdout, ExitEval, "limit_exceeded", "8192")
+}
+
+func TestReadExpressionFromStdinBoundary(t *testing.T) {
+	atLimit := strings.Repeat("1", calc.MaxExpressionBytes) + "\r\n"
+	expr, fail := readExpressionFromStdin(strings.NewReader(atLimit))
+	if fail != nil || len(expr) != calc.MaxExpressionBytes {
+		t.Fatalf("at-limit stdin: len=%d fail=%+v", len(expr), fail)
+	}
+	_, fail = readExpressionFromStdin(strings.NewReader(atLimit + " "))
+	if fail == nil || fail.code != "limit_exceeded" || fail.exit != ExitEval {
+		t.Fatalf("over-limit stdin failure = %+v, want limit_exceeded", fail)
+	}
 }
 
 type errorCase struct {
@@ -222,6 +244,9 @@ func TestRunEvalErrors(t *testing.T) {
 		{name: "division by zero", args: []string{"1/0"}, wantExit: ExitEval, wantCode: "invalid_expression", wantSubstr: "Division by zero"},
 		{name: "blocked name", args: []string{"now"}, wantExit: ExitEval, wantCode: "blocked_expression", wantSubstr: "now"},
 		{name: "blocked assignment", args: []string{"x=5"}, wantExit: ExitEval, wantCode: "blocked_expression", wantSubstr: "assignment"},
+		{name: "blocked control char", args: []string{"co\x01mmand(\"ls\")"}, wantExit: ExitEval, wantCode: "blocked_expression", wantSubstr: "control"},
+		{name: "unsolvable equation", args: []string{"x^2=-1"}, wantExit: ExitEval, wantCode: "invalid_expression", wantSubstr: "no real solution"},
+		{name: "expression too deep", args: []string{strings.Repeat("[", calc.MaxNestingDepth+1) + "1"}, wantExit: ExitEval, wantCode: "limit_exceeded", wantSubstr: "nesting"},
 		{name: "expression too long", args: []string{strings.Repeat("1", calc.MaxExpressionBytes+1)}, wantExit: ExitEval, wantCode: "limit_exceeded", wantSubstr: "8192"},
 		{name: "result too large", args: []string{"--base", "16", "--timeout-ms", "5000", "2^300000"}, wantExit: ExitEval, wantCode: "limit_exceeded", wantSubstr: "output buffer"},
 		{name: "timeout", args: []string{"--timeout-ms", "25", "sum(1/x^2, 1, 100000, x)"}, wantExit: ExitTimeout, wantCode: "timeout", wantSubstr: "timed out"},
@@ -554,6 +579,9 @@ func TestRunBatchInputLimits(t *testing.T) {
 	many := strings.Repeat("{\"expr\":\"1\"}\n", maxBatchItems+1)
 	exit, stdout, _ = runCLI(t, []string{"batch"}, many)
 	checkJSONFailure(t, exit, stdout, ExitUsage, "usage_error", "batch exceeds")
+
+	exit, stdout, _ = runCLI(t, []string{"batch"}, "{\"id\":\"\xff\",\"expr\":\"1\"}\n")
+	checkJSONFailure(t, exit, stdout, ExitUsage, "usage_error", "UTF-8")
 }
 
 func TestClassifyError(t *testing.T) {
@@ -589,6 +617,9 @@ func TestDetectFormatHint(t *testing.T) {
 		{[]string{"--format", "json"}, formatJSON},
 		{[]string{"--", "--format", "text"}, formatJSON},
 		{[]string{"--format", "text", "--bogus"}, formatText},
+		{[]string{"--format=text", "--format=json", "--bogus"}, formatJSON},
+		{[]string{"--format", "text", "--format", "json", "--bogus"}, formatJSON},
+		{[]string{"--format", "text", "--format=yaml"}, formatText},
 	}
 	for _, tc := range cases {
 		if got := detectFormatHint(tc.args); got != tc.want {
