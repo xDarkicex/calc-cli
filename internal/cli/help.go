@@ -24,6 +24,7 @@ Flags (accepted before or after the expression):
                       0=auto or 1..4096
   --fraction MODE     auto | decimal | rational (default auto)
   --angle MODE        rad | deg | grad (default rad)
+  --exact             Exact symbolic mode (keeps pi, sqrt, exact integrals symbolic)
   --format FORMAT     json | text (default json; batch always emits JSONL)
   -h, --help          Show this help
   --version           Print version information
@@ -48,14 +49,23 @@ determinism policy, and batch JSONL details. Bitwise operators use arbitrary
 precision: ~x is -x-1, so mask explicitly (for example
 "x & 0xFFFFFFFFFFFFFFFF" for a 64-bit result). --bits only changes output
 formatting (width and two's complement display) for base 2 and base 16, not
-operation width; other bases ignore it.
+operation width; other bases ignore it. --exact sets libqalculate's
+APPROXIMATION_EXACT mode so symbolic results (pi/4, sqrt(pi)/2) stay exact;
+the default tries exact then falls back to a numeric approximation.
 
 Examples:
   calc "2 + 2"
   calc "integrate(x^2, 0, 1, x)"
+  calc --exact --fraction rational "integrate(1/(1+x^2), 0, 1, x)"
   calc --base 16 --bits 64 "~0xFF"
   calc --fraction rational "0.1 + 0.2"
   echo '{"id":"a","expr":"2^100"}' | calc batch
+
+Batch request fields (one JSON object per line):
+  {"id":"a","expr":"2+2","options":{"precision":32,"timeout_ms":2000,
+   "base":10,"bits":0,"fraction":"auto","angle":"rad","exact":false}}
+  precision, timeout_ms, base, bits, fraction, angle, and exact may also be
+  placed at the top level; fields inside "options" take precedence.
 `
 
 // writeHelp prints usage text and returns ExitOK (or ExitIO on a write error).

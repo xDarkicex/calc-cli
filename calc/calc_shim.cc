@@ -33,6 +33,7 @@ struct EvalRequest {
 	int32_t bits;
 	int32_t fraction;
 	int32_t angle;
+	int32_t exact;
 };
 
 struct EvalOutput {
@@ -147,7 +148,8 @@ bool valid_settings(const EvalRequest &req) {
 		return false;
 	}
 	return req.angle >= CALC_SHIM_ANGLE_RAD &&
-	       req.angle <= CALC_SHIM_ANGLE_GRAD;
+	       req.angle <= CALC_SHIM_ANGLE_GRAD &&
+	       (req.exact == 0 || req.exact == 1);
 }
 
 bool valid_nesting(const EvalRequest &req) {
@@ -197,9 +199,12 @@ bool valid_buffers(const EvalOutput &out) {
 	return out.result_cap > 0 && out.parsed_cap > 0 && out.warning_cap > 0;
 }
 
-void configure_eval(EvaluationOptions &eo, int32_t angle_mode) {
+void configure_eval(EvaluationOptions &eo, int32_t angle_mode,
+		    int32_t exact_mode) {
 	eo.parse_options.units_enabled = false;
 	eo.parse_options.limit_implicit_multiplication = true;
+	eo.approximation = exact_mode != 0 ? APPROXIMATION_EXACT
+					   : APPROXIMATION_TRY_EXACT;
 	switch (angle_mode) {
 	case CALC_SHIM_ANGLE_DEG:
 		eo.parse_options.angle_unit = ANGLE_UNIT_DEGREES;
@@ -246,7 +251,13 @@ void configure_print(PrintOptions &po, const EvalRequest &req,
 }
 
 bool is_ignored_message(const CalculatorMessage *msg) {
-	return msg->message() == "limit() is incomplete and unreliable.";
+	const std::string text = msg->message();
+	if (text == "limit() is incomplete and unreliable.") {
+		return true;
+	}
+	return text.rfind("To avoid division by zero, the following must be "
+			  "true:",
+			  0) == 0;
 }
 
 // libqalculate can leak a temporary message-suppression level on some
@@ -584,7 +595,7 @@ int eval_request(const EvalRequest &req, const EvalOutput &out) {
 	}
 	reset_temporary_message_stack();
 	EvaluationOptions eo;
-	configure_eval(eo, req.angle);
+	configure_eval(eo, req.angle, req.exact);
 	bool approximate = false;
 	bool comparison = false;
 	PrintOptions po;
@@ -678,14 +689,14 @@ extern "C" void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
 extern "C" int calc_shim_eval(const char *expr, size_t expr_len,
 			      uint32_t timeout_ms, int32_t precision,
 			      int32_t base, int32_t bits, int32_t fraction_mode,
-			      int32_t angle_mode, char *result,
-			      size_t result_cap, uint32_t *result_len,
-			      char *parsed, size_t parsed_cap,
-			      uint32_t *parsed_len, char *warning,
-			      size_t warning_cap, uint32_t *warning_len,
-			      uint32_t *flags_out) {
+			      int32_t angle_mode, int32_t exact_mode,
+			      char *result, size_t result_cap,
+			      uint32_t *result_len, char *parsed,
+			      size_t parsed_cap, uint32_t *parsed_len,
+			      char *warning, size_t warning_cap,
+			      uint32_t *warning_len, uint32_t *flags_out) {
 	EvalRequest req{expr, expr_len, timeout_ms, precision, base,
-			bits, fraction_mode, angle_mode};
+			bits, fraction_mode, angle_mode, exact_mode};
 	EvalOutput out{result, result_cap, result_len, parsed, parsed_cap,
 		       parsed_len, warning, warning_cap, warning_len,
 		       flags_out};

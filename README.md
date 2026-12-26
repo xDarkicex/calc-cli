@@ -267,6 +267,7 @@ handling because single-dash tokens are treated as expressions. Subcommands
 | `--bits N` | 0, 1..4096 | 0 | Display width and two's-complement formatting (base 2 and 16) |
 | `--fraction MODE` | `auto`, `decimal`, `rational` | `auto` | Rational/decimal rendering |
 | `--angle MODE` | `rad`, `deg`, `grad` | `rad` | Default trigonometric unit |
+| `--exact` | flag | off | Keep exact symbolic results (`APPROXIMATION_EXACT`) instead of falling back to numeric approximation |
 | `--format FORMAT` | `json`, `text` | `json` | Output format (batch is JSONL only) |
 | `-h`, `--help` | | | Show help |
 | `--version` | | | Print version information |
@@ -294,6 +295,12 @@ $ bin/calc --fraction rational "0.1 + 0.2"
 
 $ bin/calc "integrate(x^2, 0, 1, x)"
 # result: "1/3"
+
+$ bin/calc --exact --fraction rational "integrate(1/(1+x^2), 0, 1, x)"
+# result: "pi/4", approximate: false
+
+$ bin/calc --exact --fraction rational "integrate(exp(-x^2), 0, infinity, x)"
+# result: "sqrt(pi)/2", approximate: false
 
 $ bin/calc "diff(sin(x), x)"
 # result: "cos(x)"
@@ -349,6 +356,17 @@ $ bin/calc --base 16 --bits 64 "(~0xFF) & 0xFFFFFFFFFFFFFFFF"
   real solution"; `x+1=x+1` fails as true for all real values. Use
   `sqrt(-1)` / `(-1)^0.5` for complex values.
 - `(-8)^(1/3)` returns the principal complex root rather than `-2`.
+- The default approximation mode is libqalculate's `TRY_EXACT`: it prefers an
+  exact result but falls back to numeric approximation for symbolic integrals
+  and radicals. Pass `--exact` (or per-item `"exact": true` in batch, and
+  optionally `--fraction rational` for fraction forms) to set
+  `APPROXIMATION_EXACT`: `integrate(1/(1+x^2), 0, 1, x)` -> `pi/4`,
+  `integrate(exp(-x^2), 0, infinity, x)` -> `sqrt(pi)/2`, `sqrt(2)` ->
+  `sqrt(2)`, `pi` -> `pi`. Results then carry `"exact": true` in JSON.
+- Indefinite integration that needs a real-variable/domain assumption (for
+  example `integrate(1/(1+x^2), x)` -> `pi/2+arctan(x)` under `--exact`) is
+  returned as a result; libqalculate's `To avoid division by zero, the
+  following must be true: ...` domain advisory is not treated as fatal.
 - `limit(expression, value, variable[, direction])` evaluates limits:
   `limit(sin(x)/x, 0, x)` -> `1`, `limit(1/x, 0, x, -1)` -> `-infinity`,
   `limit(1/x, 0, x, 1)` -> `+infinity`. Direction defaults to two-sided (`0`);
@@ -387,6 +405,7 @@ similar characters remain readable.
 | `bits` | int | Fixed-width display flag used (`0` = auto) |
 | `fraction` | string | `auto`, `decimal`, or `rational` |
 | `angle` | string | `rad`, `deg`, or `grad` |
+| `exact` | bool | Present and `true` when `--exact` / per-item `exact` was enabled |
 
 `result` and `parsed` are strings, not numbers, so exact integers and
 arbitrary-precision values never lose precision in JSON parsers.
@@ -432,14 +451,21 @@ Request:
 ```json
 {"id":"a","expr":"0xFF & 0x0F","options":{"base":16}}
 {"id":2,"expr":"integrate(x^2, 0, 1, x)"}
+{"id":"c","expr":"0.1+0.2","fraction":"rational"}
+{"id":"d","expr":"integrate(1/(1+x^2), 0, 1, x)","exact":true,"fraction":"rational"}
 {"expr":"1/3","options":{"fraction":"decimal","precision":10}}
 ```
 
 - `expr` is required and must be non-empty after trimming.
 - `id` is optional; any valid UTF-8 JSON value is echoed back unchanged.
 - `options` is optional and may override `precision`, `timeout_ms`, `base`,
-  `bits`, `fraction`, and `angle`. Global CLI flags provide the defaults.
-- Unknown fields are rejected (line-level `usage_error`).
+  `bits`, `fraction`, `angle`, and `exact`. Global CLI flags provide the
+  defaults.
+- The same option fields (`precision`, `timeout_ms`, `base`, `bits`,
+  `fraction`, `angle`, `exact`) may also be placed at the top level of the
+  request; fields inside `options` take precedence when both are present.
+- Invalid option values produce a line-level `usage_error`; unknown fields are
+  rejected.
 - Limits: 10,000 requests per batch, 1 MiB per input line. Exceeding either is
   a top-level `usage_error` and nothing is evaluated.
 
@@ -465,10 +491,12 @@ libqalculate version:
   misspellings become symbols instead of accidental unit products.
 - Interval arithmetic is disabled; approximate reals print as rounded decimals.
 - Warnings and errors from libqalculate are fatal. The command never returns a
-  result alongside a warning. The one exception is the unconditional
-  `limit() is incomplete and unreliable.` advisory, which is suppressed on
-  success; actual limit failures (`Unable to find limit.`, invalid direction,
-  invalid variable) remain fatal.
+  result alongside a warning. Two advisories are suppressed on success: the
+  unconditional `limit() is incomplete and unreliable.` message, and the
+  symbolic-integration domain note `To avoid division by zero, the following
+  must be true: ...`. Actual limit failures (`Unable to find limit.`, invalid
+  direction, invalid variable) and integration failures (`Unable to integrate
+  the expression.`) remain fatal.
 - Empty expressions and expressions that produce no result are rejected.
 - A timeout discards the partial result and returns `timeout`.
 - The following are blocked before libqalculate sees them, case-insensitively,

@@ -9,7 +9,7 @@ import (
 )
 
 // Fuzzing uses a short timeout so pathological expressions cannot stall a run.
-const fuzzTimeoutMS = 20
+const fuzzTimeoutMS = 100
 
 func fuzzOptions() Options {
 	opts := DefaultOptions()
@@ -52,27 +52,30 @@ func FuzzEvalWithOptions(f *testing.F) {
 	type seed struct {
 		expr                             string
 		precision, timeoutMS, base, bits int
-		fraction, angle                  int
+		fraction, angle, exact           int
 	}
 	seeds := []seed{
-		{"2+2", 32, 20, 10, 0, 0, 0},
-		{"sin(90)", 32, 20, 10, 0, 0, 1},
-		{"~0xFF", 32, 20, 16, 64, 0, 0},
-		{"1/3", 32, 20, 10, 0, 1, 0},
-		{"0.1+0.2", 32, 20, 10, 0, 2, 0},
-		{"x=5", 32, 20, 10, 0, 0, 0},
-		{"2+2", 0, 20, 10, 0, 0, 0},
-		{"2+2", 32, 0, 10, 0, 0, 0},
-		{"2+2", 32, 20, 1, 0, 0, 0},
-		{"2+2", 32, 20, 10, 5000, 0, 0},
-		{"2+2", 32, 20, 10, 0, 9, 0},
-		{"2+2", 32, 20, 10, 0, 0, 9},
+		{"2+2", 32, 100, 10, 0, 0, 0, 0},
+		{"sin(90)", 32, 100, 10, 0, 0, 1, 0},
+		{"~0xFF", 32, 100, 16, 64, 0, 0, 0},
+		{"1/3", 32, 100, 10, 0, 1, 0, 0},
+		{"0.1+0.2", 32, 100, 10, 0, 2, 0, 0},
+		{"x=5", 32, 100, 10, 0, 0, 0, 0},
+		{"2+2", 0, 100, 10, 0, 0, 0, 0},
+		{"2+2", 32, 0, 10, 0, 0, 0, 0},
+		{"2+2", 32, 20, 1, 0, 0, 0, 0},
+		{"2+2", 32, 20, 10, 5000, 0, 0, 0},
+		{"2+2", 32, 100, 10, 0, 9, 0, 0},
+		{"2+2", 32, 100, 10, 0, 0, 9, 0},
+		{"integrate(1/(1+x^2), 0, 1, x)", 32, 100, 10, 0, 2, 0, 1},
+		{"integrate(exp(-x^2), 0, infinity, x)", 32, 100, 10, 0, 2, 0, 1},
+		{"sqrt(2)", 32, 100, 10, 0, 0, 0, 1},
 	}
 	for _, s := range seeds {
-		f.Add(s.expr, s.precision, s.timeoutMS, s.base, s.bits, s.fraction, s.angle)
+		f.Add(s.expr, s.precision, s.timeoutMS, s.base, s.bits, s.fraction, s.angle, s.exact)
 	}
 	eng := New()
-	f.Fuzz(func(t *testing.T, expr string, precision, timeoutMS, base, bits, fraction, angle int) {
+	f.Fuzz(func(t *testing.T, expr string, precision, timeoutMS, base, bits, fraction, angle, exact int) {
 		opts := Options{
 			Precision: precision,
 			TimeoutMS: timeoutMS,
@@ -80,6 +83,7 @@ func FuzzEvalWithOptions(f *testing.F) {
 			Bits:      bits,
 			Fraction:  FractionMode(fraction),
 			Angle:     AngleMode(angle),
+			Exact:     exact != 0,
 		}
 		if err := opts.Validate(); err != nil {
 			checkInvalidOptions(t, eng, expr, opts, err)

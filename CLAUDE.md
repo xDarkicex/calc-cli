@@ -130,6 +130,10 @@ version)`. When adding functionality, preserve every item below:
   "result plus warning" success. The single exception is the unconditional
   `limit() is incomplete and unreliable.` advisory, ignored in
   `collect_messages`; actual limit failures stay fatal (see quirks below).
+  The symbolic-integration domain advisory `To avoid division by zero, the
+  following must be true: ...` is also ignored so `integrate(1/(1+x^2), x)`
+  can return its symbolic antiderivative; `Unable to integrate the
+  expression.` remains fatal.
 - Empty input and empty results fail. Partial results after timeout are
   discarded.
 - `policy.go` rejects nondeterministic/stateful constructs case-insensitively,
@@ -235,7 +239,7 @@ Every evaluation is bounded.
   directly. Requested order:
   - success: `ok`, optional `id`, `expression`, `result`, optional `parsed`,
     `approximate`, `comparison`, `precision`, `base`, `bits`, `fraction`,
-    `angle`
+    `angle`, optional `exact`
   - failure: `ok`, optional `id`, optional `expression`, `error{code,message}`,
     `exit_code`
 - Keep `json.Encoder.SetEscapeHTML(false)` everywhere; `&` must stay literal.
@@ -245,7 +249,9 @@ Every evaluation is bounded.
   Update `classifyError`, tests, README, and this file together if adding one.
 - Batch request/response schema: `id` optional and echoed raw, `expr` required,
   `options` optional with `precision`, `timeout_ms`, `base`, `bits`, `fraction`,
-  `angle`; unknown fields are rejected. Blank input lines are skipped.
+  `angle`, `exact`; the same option fields may also appear at the top level
+  (nested `options` overrides them). Unknown fields are rejected. Blank input
+  lines are skipped.
 - `output.go` is the only place that should build response wire structs. Do not
   hand-format JSON with `fmt.Sprintf`.
 - The echoed `base` is the `--base` flag. A trailing `to hex` inside the
@@ -403,6 +409,11 @@ Every behavior ships with tests. Minimum expectations:
   has a variable/symbol as argument 3 (libqalculate otherwise returns the
   function unchanged for wrong-order calls like `limit(sin(x)/x, x, 0)`).
   `Unable to find limit.` and argument/direction warnings remain fatal.
+- Default `EvaluationOptions` approximation is `APPROXIMATION_TRY_EXACT`, which
+  turns `integrate(1/(1+x^2), 0, 1, x)` into an approximate decimal. The
+  `Exact` option (`--exact`, batch `exact: true`) selects
+  `APPROXIMATION_EXACT` and yields symbolic `pi/4`, `sqrt(pi)/2`, `sqrt(2)`,
+  etc. Keep the default behavior; do not switch the default mode.
 - libqalculate can leak a temporary message-suppression level on some
   evaluation paths (e.g. `integrate(x0,%%%%x)`), making the first eval see a
   warning and later evals silently succeed. `reset_temporary_message_stack`

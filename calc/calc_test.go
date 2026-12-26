@@ -43,6 +43,15 @@ func withPrecision(digits int) func(*Options) {
 	return func(o *Options) { o.Precision = digits }
 }
 
+func withExact(o *Options) {
+	o.Exact = true
+}
+
+func withExactRational(o *Options) {
+	o.Exact = true
+	o.Fraction = FractionRational
+}
+
 func checkEvalResult(t *testing.T, tc evalCase, res Result) {
 	t.Helper()
 	if got := string(res.Result); got != tc.result {
@@ -168,6 +177,18 @@ func TestEvalCalculusAndAlgebra(t *testing.T) {
 		{name: "limit nested", expr: "2+limit(x^2, 2, x)", result: "6"},
 		{name: "limit uppercase", expr: "LIMIT(sin(x)/x, 0, x)", result: "1"},
 		{name: "limit e", expr: "limit((1+1/x)^x, infinity, x)", result: "2.7182818284590452353602874713527", approximate: true},
+		{name: "indefinite rational integral", expr: "integrate(1/(1+x^2), x)", tweak: withFraction(FractionRational), result: "1.5707963267948966192313216916398+arctan(x)", approximate: true},
+	})
+}
+
+func TestExactMode(t *testing.T) {
+	runEvalCases(t, []evalCase{
+		{name: "exact integral", expr: "integrate(1/(1+x^2), 0, 1, x)", tweak: withExactRational, result: "pi/4"},
+		{name: "exact gaussian integral", expr: "integrate(exp(-x^2), 0, infinity, x)", tweak: withExactRational, result: "sqrt(pi)/2"},
+		{name: "exact indefinite integral", expr: "integrate(1/(1+x^2), x)", tweak: withExactRational, result: "pi/2+arctan(x)"},
+		{name: "exact radical", expr: "sqrt(2)", tweak: withExact, result: "sqrt(2)"},
+		{name: "exact pi", expr: "pi", tweak: withExact, result: "pi"},
+		{name: "exact big integer", expr: "2^128", tweak: withExact, result: "340282366920938463463374607431768211456"},
 	})
 }
 

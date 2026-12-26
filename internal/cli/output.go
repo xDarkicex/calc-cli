@@ -35,6 +35,7 @@ type successResponse struct {
 	Bits        int             `json:"bits"`
 	Fraction    string          `json:"fraction"`
 	Angle       string          `json:"angle"`
+	Exact       bool            `json:"exact,omitempty"`
 }
 
 type failureResponse struct {
@@ -66,6 +67,7 @@ func newSuccessResponse(id json.RawMessage, expr string, opts calc.Options, res 
 		Bits:        opts.Bits,
 		Fraction:    opts.Fraction.String(),
 		Angle:       opts.Angle.String(),
+		Exact:       opts.Exact,
 	}
 }
 

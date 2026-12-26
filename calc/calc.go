@@ -188,10 +188,15 @@ func (e *Engine) Eval(expr string, opts Options, ws *Workspace) (Result, error) 
 }
 
 func evalLocked(expr string, opts Options, ws *Workspace) (Result, error) {
+	exact := C.int32_t(0)
+	if opts.Exact {
+		exact = 1
+	}
 	status := C.calc_shim_eval(
 		(*C.char)(unsafe.Pointer(unsafe.StringData(expr))), C.size_t(len(expr)),
 		C.uint32_t(opts.TimeoutMS), C.int32_t(opts.Precision), C.int32_t(opts.Base),
 		C.int32_t(opts.Bits), C.int32_t(opts.Fraction), C.int32_t(opts.Angle),
+		exact,
 		(*C.char)(unsafe.Pointer(&ws.result[0])), C.size_t(len(ws.result)),
 		(*C.uint32_t)(unsafe.Pointer(&ws.resultLen)),
 		(*C.char)(unsafe.Pointer(&ws.parsed[0])), C.size_t(len(ws.parsed)),

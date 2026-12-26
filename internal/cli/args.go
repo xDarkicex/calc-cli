@@ -123,6 +123,8 @@ func handleBoolFlag(name string, cfg *cliConfig) bool {
 		cfg.help = true
 	case "version":
 		cfg.version = true
+	case "exact":
+		cfg.opts.Exact = true
 	default:
 		return false
 	}

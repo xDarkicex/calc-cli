@@ -101,6 +101,7 @@ type evalJSONCase struct {
 	wantOpts    string
 	approximate bool
 	wantCompare bool
+	wantExact   bool
 }
 
 func checkEvalJSON(t *testing.T, tc evalJSONCase, resp successResponse) {
@@ -116,6 +117,9 @@ func checkEvalJSON(t *testing.T, tc evalJSONCase, resp successResponse) {
 	}
 	if tc.wantCompare != resp.Comparison {
 		t.Errorf("comparison = %v, want %v", resp.Comparison, tc.wantCompare)
+	}
+	if tc.wantExact != resp.Exact {
+		t.Errorf("exact = %v, want %v", resp.Exact, tc.wantExact)
 	}
 }
 
@@ -148,6 +152,10 @@ func TestRunEvalJSONFlags(t *testing.T) {
 		{name: "comparison flag", args: []string{"x^2=4"}, wantResult: "x=2||x=-2", wantExpr: "x^2=4", wantOpts: "auto/rad/10/0/32", wantCompare: true},
 		{name: "compound equation", args: []string{"2*x=4"}, wantResult: "x=2", wantExpr: "2*x=4", wantOpts: "auto/rad/10/0/32", wantCompare: true},
 		{name: "exact big integer", args: []string{"2^128"}, wantResult: "340282366920938463463374607431768211456", wantExpr: "2^128", wantOpts: "auto/rad/10/0/32"},
+		{name: "exact integral", args: []string{"--exact", "--fraction", "rational", "integrate(1/(1+x^2), 0, 1, x)"}, wantResult: "pi/4", wantExpr: "integrate(1/(1+x^2), 0, 1, x)", wantOpts: "rational/rad/10/0/32", wantExact: true},
+		{name: "exact gaussian integral", args: []string{"--exact", "--fraction", "rational", "integrate(exp(-x^2), 0, infinity, x)"}, wantResult: "sqrt(pi)/2", wantExpr: "integrate(exp(-x^2), 0, infinity, x)", wantOpts: "rational/rad/10/0/32", wantExact: true},
+		{name: "exact indefinite integral", args: []string{"--exact", "--fraction", "rational", "integrate(1/(1+x^2), x)"}, wantResult: "pi/2+arctan(x)", wantExpr: "integrate(1/(1+x^2), x)", wantOpts: "rational/rad/10/0/32", wantExact: true},
+		{name: "exact radical", args: []string{"--exact", "sqrt(2)"}, wantResult: "sqrt(2)", wantExpr: "sqrt(2)", wantOpts: "auto/rad/10/0/32", wantExact: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -342,6 +350,9 @@ func TestRunHelp(t *testing.T) {
 		if !strings.Contains(stdout, "Exit codes:") {
 			t.Errorf("help missing exit codes for args=%v", args)
 		}
+		if !strings.Contains(stdout, "--exact") || !strings.Contains(stdout, "Batch request fields") {
+			t.Errorf("help missing exact/batch documentation for args=%v", args)
+		}
 	}
 }
 
@@ -385,6 +396,7 @@ type batchTestResponse struct {
 	Precision   int             `json:"precision"`
 	Fraction    string          `json:"fraction"`
 	Angle       string          `json:"angle"`
+	Exact       bool            `json:"exact"`
 	Error       apiError        `json:"error"`
 	ExitCode    int             `json:"exit_code"`
 }
@@ -415,6 +427,7 @@ type batchWant struct {
 	expr        string
 	opts        string
 	approximate bool
+	exact       bool
 }
 
 func checkBatchResponse(t *testing.T, i int, resp batchTestResponse, want batchWant) {
@@ -462,6 +475,9 @@ func checkBatchPayload(t *testing.T, i int, resp batchTestResponse, want batchWa
 	if want.approximate != resp.Approximate {
 		t.Errorf("line %d: approximate = %v, want %v", i, resp.Approximate, want.approximate)
 	}
+	if want.exact != resp.Exact {
+		t.Errorf("line %d: exact = %v, want %v", i, resp.Exact, want.exact)
+	}
 }
 
 func TestRunBatchSuccess(t *testing.T) {
@@ -497,6 +513,37 @@ func TestRunBatchSuccess(t *testing.T) {
 	prefix := `{"ok":true,"id":"a","expression":"2^100","result":"1267650600228229401496703205376"`
 	if !strings.HasPrefix(firstLine, prefix) {
 		t.Errorf("first line field order/prefix = %q, want prefix %q", firstLine, prefix)
+	}
+}
+
+func TestRunBatchTopLevelAndExactOptions(t *testing.T) {
+	input := strings.Join([]string{
+		`{"id":"a","expr":"0.1+0.2 - 0.3","fraction":"rational"}`,
+		`{"id":"b","expr":"0.1+0.2","fraction":"rational","options":{"fraction":"decimal"}}`,
+		`{"id":"c","expr":"integrate(1/(1+x^2), 0, 1, x)","exact":true,"fraction":"rational"}`,
+		`{"id":"d","expr":"integrate(exp(-x^2), 0, infinity, x)","options":{"exact":true,"fraction":"rational"}}`,
+		`{"id":"bad","expr":"1+1","fraction":"bogus"}`,
+		`{"id":"bad2","expr":"1+1","base":99}`,
+		``,
+	}, "\n")
+	exit, stdout, stderr := runCLI(t, []string{"batch"}, input)
+	if exit != ExitUsage || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q stdout=%q", exit, stderr, stdout)
+	}
+	responses := decodeBatch(t, stdout)
+	wants := []batchWant{
+		{ok: true, id: `"a"`, result: "0", exit: 0, expr: "0.1+0.2 - 0.3", opts: "rational/rad/10/0/32"},
+		{ok: true, id: `"b"`, result: "0.3", exit: 0, expr: "0.1+0.2", opts: "decimal/rad/10/0/32"},
+		{ok: true, id: `"c"`, result: "pi/4", exit: 0, expr: "integrate(1/(1+x^2), 0, 1, x)", opts: "rational/rad/10/0/32", exact: true},
+		{ok: true, id: `"d"`, result: "sqrt(pi)/2", exit: 0, expr: "integrate(exp(-x^2), 0, infinity, x)", opts: "rational/rad/10/0/32", exact: true},
+		{ok: false, id: `"bad"`, code: "usage_error", exit: 2, expr: "1+1"},
+		{ok: false, id: `"bad2"`, code: "usage_error", exit: 2, expr: "1+1"},
+	}
+	if len(responses) != len(wants) {
+		t.Fatalf("got %d responses, want %d: %s", len(responses), len(wants), stdout)
+	}
+	for i, want := range wants {
+		checkBatchResponse(t, i, responses[i], want)
 	}
 }
 

@@ -21,9 +21,16 @@ const (
 )
 
 type batchWireItem struct {
-	ID      json.RawMessage   `json:"id"`
-	Expr    *string           `json:"expr"`
-	Options *batchWireOptions `json:"options"`
+	ID        json.RawMessage   `json:"id"`
+	Expr      *string           `json:"expr"`
+	Options   *batchWireOptions `json:"options"`
+	Precision *int              `json:"precision"`
+	TimeoutMS *int              `json:"timeout_ms"`
+	Base      *int              `json:"base"`
+	Bits      *int              `json:"bits"`
+	Fraction  *string           `json:"fraction"`
+	Angle     *string           `json:"angle"`
+	Exact     *bool             `json:"exact"`
 }
 
 type batchWireOptions struct {
@@ -33,6 +40,7 @@ type batchWireOptions struct {
 	Bits      *int    `json:"bits"`
 	Fraction  *string `json:"fraction"`
 	Angle     *string `json:"angle"`
+	Exact     *bool   `json:"exact"`
 }
 
 // batchJobs is a structure-of-arrays batch: one parallel slice per field, with
@@ -145,11 +153,30 @@ func appendBatchLine(jobs *batchJobs, lineNo int, line []byte, defaults calc.Opt
 		return
 	}
 	opts := defaults
-	if err := item.Options.apply(&opts); err != nil {
+	if err := applyItemOptions(&item, &opts); err != nil {
 		jobs.add(item.ID, expr, opts, fmt.Errorf("line %d: %v", lineNo, err))
 		return
 	}
 	jobs.add(item.ID, expr, opts, nil)
+}
+
+func applyItemOptions(item *batchWireItem, dst *calc.Options) error {
+	top := batchWireOptions{
+		Precision: item.Precision,
+		TimeoutMS: item.TimeoutMS,
+		Base:      item.Base,
+		Bits:      item.Bits,
+		Fraction:  item.Fraction,
+		Angle:     item.Angle,
+		Exact:     item.Exact,
+	}
+	if err := top.applyFields(dst); err != nil {
+		return err
+	}
+	if err := item.Options.applyFields(dst); err != nil {
+		return err
+	}
+	return dst.Validate()
 }
 
 func decodeBatchItem(line []byte) (batchWireItem, error) {
@@ -180,15 +207,12 @@ func ensureJSONEOF(dec *json.Decoder) error {
 	return err
 }
 
-func (o *batchWireOptions) apply(dst *calc.Options) error {
+func (o *batchWireOptions) applyFields(dst *calc.Options) error {
 	if o == nil {
 		return nil
 	}
 	applyBatchNumeric(o, dst)
-	if err := applyBatchEnums(o, dst); err != nil {
-		return err
-	}
-	return dst.Validate()
+	return applyBatchEnums(o, dst)
 }
 
 func applyBatchNumeric(o *batchWireOptions, dst *calc.Options) {
@@ -203,6 +227,9 @@ func applyBatchNumeric(o *batchWireOptions, dst *calc.Options) {
 	}
 	if o.Bits != nil {
 		dst.Bits = *o.Bits
+	}
+	if o.Exact != nil {
+		dst.Exact = *o.Exact
 	}
 }
 

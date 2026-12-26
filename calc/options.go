@@ -56,6 +56,7 @@ type Options struct {
 	Bits      int
 	Fraction  FractionMode
 	Angle     AngleMode
+	Exact     bool
 }
 
 // DefaultOptions returns the deterministic defaults used by the CLI.
@@ -67,6 +68,7 @@ func DefaultOptions() Options {
 		Bits:      0,
 		Fraction:  FractionAuto,
 		Angle:     AngleRadians,
+		Exact:     false,
 	}
 }
 
