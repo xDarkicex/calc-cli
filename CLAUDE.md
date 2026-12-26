@@ -127,7 +127,9 @@ version)`. When adding functionality, preserve every item below:
   settings (no Unicode signs, `.` decimal, `,` comma, `*` and `/`, lower-case
   base digits, explicit multiplication).
 - Warnings and errors returned by libqalculate are fatal. There is no
-  "result plus warning" success.
+  "result plus warning" success. The single exception is the unconditional
+  `limit() is incomplete and unreliable.` advisory, ignored in
+  `collect_messages`; actual limit failures stay fatal (see quirks below).
 - Empty input and empty results fail. Partial results after timeout are
   discarded.
 - `policy.go` rejects nondeterministic/stateful constructs case-insensitively,
@@ -156,6 +158,11 @@ version)`. When adding functionality, preserve every item below:
     `invalid_expression` instead of returning a misleading numeric result.
 - Add new banned names to `policy.go` **and** `TestBlockedExpressions`. Add an
   allowed-syntax test when loosening a rule (see `TestAllowedEquations`).
+- `calc_shim.cc` independently calls libqalculate's
+  `expression_contains_save_function` before evaluation and returns
+  `CALC_SHIM_ERR_BLOCKED` (status 7, mapped to `StatusBlocked`) if the input
+  would be rewritten to `save(...)`. This is the final guard for parser edge
+  cases the Go scanner cannot mirror exactly; it runs before any state change.
 - Add new banned names to `policy.go` **and** `TestBlockedExpressions`. Add an
   allowed-syntax test when loosening a rule.
 - Do not enable units, local definitions, exchange rates, plotting, or
@@ -250,12 +257,13 @@ Every evaluation is bounded.
 ### 9. Limits stay synchronized
 
 - Go constants in `calc/calc.go` and C macros in `calc/calc_shim.h` must match:
-  8192 expression bytes, 128 nesting levels, 65536 result bytes, 16384 parsed
-  bytes, 4096 warning bytes.
+  8192 expression bytes, 128 nesting levels, 128 operator-run bytes, 65536
+  result bytes, 16384 parsed bytes, 4096 warning bytes.
 - `TestShimLimitsMatch` calls `calc_shim_limits` and fails on drift. When
   changing a limit, update Go, C header, C validation messages, README table,
-  and tests together. The nesting limit exists because libqalculate's recursive
-  parser stack-overflows on deeply nested brackets (reproducible at ~2674 `[`).
+  and tests together. The nesting and operator-run limits exist because
+  libqalculate's recursive parser stack-overflows on deeply nested brackets
+  (reproducible at ~2674 `[`) and on long consecutive `|` runs (~2500 `|`).
 - Never silently truncate a result. Parsed text may be omitted if over 16 KiB;
   that is the only allowed omission.
 - Options ranges live in `options.go` and are validated in Go **and** in C
@@ -357,8 +365,10 @@ Every behavior ships with tests. Minimum expectations:
   or kept in names by libqalculate (`co\x01mmand`, `n\x01ow`, `x\x0b=5`,
   `A\r0=`). Reject them before evaluation. CR is part of the identifier token
   in the policy; `%` is an identifier character and a percent operator separator.
-- Deeply nested brackets crash libqalculate (SIGSEGV around 2674 `[`); enforce
-  `MaxNestingDepth = 128` in both Go and the C shim.
+- Deeply nested brackets crash libqalculate (SIGSEGV around 2674 `[`), and long
+  consecutive operator runs such as `|` crash it around 2500 characters;
+  enforce `MaxNestingDepth = 128` and `MaxOperatorRun = 128` in both Go and the
+  C shim.
 - Default `--precision` rounds exact integers longer than precision+3 digits
   into scientific notation with `approximate: true`. The shim re-runs
   approximate results with `po.preserve_precision = true` and adopts the result
@@ -387,6 +397,17 @@ Every behavior ships with tests. Minimum expectations:
 - `comma` is an argument/vector separator: `1,000` is `[1 0]`, not a thousand.
 - Stdin input is read through a limit probe so over-limit input is rejected
   rather than truncated into a different expression.
+- `limit()` emits an unconditional advisory warning `limit() is incomplete and
+  unreliable.` even on success. `collect_messages` ignores only that exact
+  message. `valid_limits` parses the expression and checks every `limit` node
+  has a variable/symbol as argument 3 (libqalculate otherwise returns the
+  function unchanged for wrong-order calls like `limit(sin(x)/x, x, 0)`).
+  `Unable to find limit.` and argument/direction warnings remain fatal.
+- libqalculate can leak a temporary message-suppression level on some
+  evaluation paths (e.g. `integrate(x0,%%%%x)`), making the first eval see a
+  warning and later evals silently succeed. `reset_temporary_message_stack`
+  unwinds leaked levels around every compute/parse call so warnings stay
+  deterministic.
 
 ## Final checklist for every change
 

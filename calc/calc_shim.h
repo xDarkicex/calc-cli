@@ -19,7 +19,8 @@ enum {
 	CALC_SHIM_ERR_BACKEND = 3,
 	CALC_SHIM_ERR_TOO_LARGE = 4,
 	CALC_SHIM_ERR_INVALID_ARG = 5,
-	CALC_SHIM_ERR_INIT = 6
+	CALC_SHIM_ERR_INIT = 6,
+	CALC_SHIM_ERR_BLOCKED = 7
 };
 
 /* Result flags returned by calc_shim_eval(). */
@@ -49,6 +50,7 @@ enum {
 #define CALC_SHIM_MAX_PARSED 16384u
 #define CALC_SHIM_MAX_WARNING 4096u
 #define CALC_SHIM_MAX_NESTING 128u
+#define CALC_SHIM_MAX_OPERATOR_RUN 128u
 
 /* Initialize the process-wide libqalculate Calculator once. The caller must
  * serialize calls (the Go layer holds a process-wide mutex). On failure a
@@ -62,7 +64,7 @@ const char *calc_shim_backend_version(void);
 /* Export the compile-time limits for cross-checking from Go. */
 void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
 		      uint32_t *max_parsed, uint32_t *max_warning,
-		      uint32_t *max_nesting);
+		      uint32_t *max_nesting, uint32_t *max_op_run);
 
 /* Evaluate one expression through libqalculate.
  *

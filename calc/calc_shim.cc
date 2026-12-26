@@ -166,6 +166,25 @@ bool valid_nesting(const EvalRequest &req) {
 	return true;
 }
 
+bool is_operator_byte(char b) {
+	return std::strchr("+-*/^%&|~!<>=?:.,;\\", b) != nullptr;
+}
+
+bool valid_operator_run(const EvalRequest &req) {
+	uint32_t run = 0;
+	for (size_t i = 0; i < req.expr_len; i++) {
+		if (!is_operator_byte(req.expr[i])) {
+			run = 0;
+			continue;
+		}
+		run++;
+		if (run > CALC_SHIM_MAX_OPERATOR_RUN) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool valid_buffers(const EvalOutput &out) {
 	if (out.result == nullptr || out.parsed == nullptr ||
 	    out.warning == nullptr) {
@@ -226,10 +245,24 @@ void configure_print(PrintOptions &po, const EvalRequest &req,
 	po.is_approximate = approximate;
 }
 
+bool is_ignored_message(const CalculatorMessage *msg) {
+	return msg->message() == "limit() is incomplete and unreliable.";
+}
+
+// libqalculate can leak a temporary message-suppression level on some
+// evaluation paths (e.g. malformed integrate/percent input), which makes
+// later warnings silently disappear. Unwind any leaked levels so each
+// evaluation sees the same messages.
+void reset_temporary_message_stack() {
+	for (int i = 0; i < 16; i++) {
+		g_calculator->endTemporaryStopMessages(false);
+	}
+}
+
 void collect_messages(Calculator *calc, std::string &out) {
 	CalculatorMessage *msg = calc->message();
 	while (msg != nullptr) {
-		if (msg->type() != MESSAGE_INFORMATION) {
+		if (msg->type() != MESSAGE_INFORMATION && !is_ignored_message(msg)) {
 			if (!out.empty()) {
 				out += "; ";
 			}
@@ -238,6 +271,76 @@ void collect_messages(Calculator *calc, std::string &out) {
 		calc->nextMessage();
 		msg = calc->message();
 	}
+}
+
+char ascii_lower(char c) {
+	return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A'))
+				      : c;
+}
+
+bool has_limit_keyword(const EvalRequest &req) {
+	const size_t n = 5;
+	if (req.expr_len < n) {
+		return false;
+	}
+	for (size_t i = 0; i + n <= req.expr_len; i++) {
+		if (ascii_lower(req.expr[i]) == 'l' &&
+		    ascii_lower(req.expr[i + 1]) == 'i' &&
+		    ascii_lower(req.expr[i + 2]) == 'm' &&
+		    ascii_lower(req.expr[i + 3]) == 'i' &&
+		    ascii_lower(req.expr[i + 4]) == 't') {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool validate_limit_call(const MathStructure &call, std::string &message) {
+	const MathStructure *variable = call.getChild(3);
+	if (variable != nullptr && !variable->isVariable() &&
+	    !variable->isSymbolic()) {
+		message = "Argument 3, Variable, in limit() must be an unknown "
+			  "variable/symbol.";
+		return false;
+	}
+	return true;
+}
+
+bool validate_limit_nodes(const MathStructure &m, std::string &message) {
+	if (m.isFunction() && m.function() == g_calculator->f_limit &&
+	    !validate_limit_call(m, message)) {
+		return false;
+	}
+	for (size_t i = 1; i <= m.size(); i++) {
+		const MathStructure *child = m.getChild(i);
+		if (child != nullptr && !validate_limit_nodes(*child, message)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool is_save_expression(const EvalRequest &req, const EvaluationOptions &eo) {
+	std::string expression(req.expr, req.expr_len);
+	reset_temporary_message_stack();
+	const bool save = expression_contains_save_function(
+		expression, eo.parse_options, false);
+	g_calculator->clearMessages();
+	reset_temporary_message_stack();
+	return save;
+}
+
+bool valid_limits(const EvalRequest &req, const EvaluationOptions &eo,
+		  std::string &message) {
+	if (!has_limit_keyword(req)) {
+		return true;
+	}
+	g_calculator->clearMessages();
+	MathStructure parsed = g_calculator->parse(
+		std::string(req.expr, req.expr_len), eo.parse_options);
+	g_calculator->clearMessages();
+	reset_temporary_message_stack();
+	return validate_limit_nodes(parsed, message);
 }
 
 bool is_timeout_result(Calculator *calc, const std::string &result) {
@@ -312,6 +415,7 @@ void refine_exact_result(const EvalRequest &req, const EvaluationOptions &eo,
 	}
 	std::string exact_message;
 	collect_messages(g_calculator, exact_message);
+	reset_temporary_message_stack();
 	if (!exact_message.empty() || exact_approximate ||
 	    !is_plain_integer(exact)) {
 		return;
@@ -364,6 +468,7 @@ bool comparison_with_unknowns(const EvalRequest &req,
 	const bool is_equation =
 		relation_structure(parsed) && parsed.containsUnknowns();
 	g_calculator->clearMessages();
+	reset_temporary_message_stack();
 	return is_equation;
 }
 
@@ -407,6 +512,7 @@ void run_calculation(const EvalRequest &req, const EvaluationOptions &eo,
 	run.approximate = *approximate;
 	run.comparison = *comparison;
 	collect_messages(g_calculator, run.message);
+	reset_temporary_message_stack();
 	if (should_refine_exact(run)) {
 		refine_exact_result(req, eo, po, run, start);
 	}
@@ -467,11 +573,16 @@ int eval_request(const EvalRequest &req, const EvalOutput &out) {
 		return fail(out, CALC_SHIM_ERR_TOO_LARGE,
 			    "expression exceeds 128 nesting levels");
 	}
+	if (!valid_operator_run(req)) {
+		return fail(out, CALC_SHIM_ERR_TOO_LARGE,
+			    "expression contains an excessive operator run");
+	}
 	std::lock_guard<std::mutex> lock(g_mutex);
 	if (g_calculator == nullptr) {
 		return fail(out, CALC_SHIM_ERR_INIT,
 			    "libqalculate backend is not initialized");
 	}
+	reset_temporary_message_stack();
 	EvaluationOptions eo;
 	configure_eval(eo, req.angle);
 	bool approximate = false;
@@ -479,6 +590,16 @@ int eval_request(const EvalRequest &req, const EvalOutput &out) {
 	PrintOptions po;
 	configure_print(po, req, &approximate);
 	g_calculator->setPrecision(static_cast<int>(req.precision));
+	if (is_save_expression(req, eo)) {
+		return fail(out, CALC_SHIM_ERR_BLOCKED,
+			    "blocked: assignments and variable/function "
+			    "definitions are disabled; use solve(...) for "
+			    "equations");
+	}
+	std::string limit_message;
+	if (!valid_limits(req, eo, limit_message)) {
+		return fail(out, CALC_SHIM_ERR_SYNTAX, limit_message.c_str());
+	}
 	RunResult run;
 	run_calculation(req, eo, po, &approximate, &comparison, run);
 	reject_boolean_equation(req, eo, run);
@@ -533,7 +654,7 @@ extern "C" const char *calc_shim_backend_version(void) {
 
 extern "C" void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
 				 uint32_t *max_parsed, uint32_t *max_warning,
-				 uint32_t *max_nesting) {
+				 uint32_t *max_nesting, uint32_t *max_op_run) {
 	if (max_expr != nullptr) {
 		*max_expr = CALC_SHIM_MAX_EXPR;
 	}
@@ -548,6 +669,9 @@ extern "C" void calc_shim_limits(uint32_t *max_expr, uint32_t *max_result,
 	}
 	if (max_nesting != nullptr) {
 		*max_nesting = CALC_SHIM_MAX_NESTING;
+	}
+	if (max_op_run != nullptr) {
+		*max_op_run = CALC_SHIM_MAX_OPERATOR_RUN;
 	}
 }
 

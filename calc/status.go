@@ -4,8 +4,9 @@ package calc
 
 import "errors"
 
-// Status classifies an evaluation outcome. Values 0..6 mirror calc_shim.h;
-// StatusBlocked is produced only by the Go-side deterministic policy.
+// Status classifies an evaluation outcome. Values 0..7 mirror calc_shim.h;
+// StatusBlocked is produced by the Go-side deterministic policy and by the
+// shim's final save() guard.
 type Status int32
 
 const (

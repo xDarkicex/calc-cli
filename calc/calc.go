@@ -32,6 +32,7 @@ const (
 	MaxParsedBytes     = 16384
 	MaxWarningBytes    = 4096
 	MaxNestingDepth    = 128
+	MaxOperatorRun     = 128
 )
 
 const (
@@ -39,6 +40,7 @@ const (
 	resultFlagComparison  uint32 = 1 << 1
 	tooLongMessage               = "expression exceeds 8192-byte limit"
 	tooDeepMessage               = "expression exceeds 128 nesting levels"
+	tooManyOpsMessage            = "expression contains an excessive operator run"
 	invalidLengthsMessage        = "backend returned invalid buffer lengths"
 	initMessage                  = "libqalculate backend failed to initialize"
 )
@@ -134,10 +136,10 @@ func BackendVersion() string {
 }
 
 // shimLimits exports the C-side compile-time limits for the drift test.
-func shimLimits() (maxExpr, maxResult, maxParsed, maxWarning, maxNesting uint32) {
-	var expr, result, parsed, warning, nesting C.uint32_t
-	C.calc_shim_limits(&expr, &result, &parsed, &warning, &nesting)
-	return uint32(expr), uint32(result), uint32(parsed), uint32(warning), uint32(nesting)
+func shimLimits() (maxExpr, maxResult, maxParsed, maxWarning, maxNesting, maxOpRun uint32) {
+	var expr, result, parsed, warning, nesting, opRun C.uint32_t
+	C.calc_shim_limits(&expr, &result, &parsed, &warning, &nesting, &opRun)
+	return uint32(expr), uint32(result), uint32(parsed), uint32(warning), uint32(nesting), uint32(opRun)
 }
 
 // Eval evaluates expr with opts and writes output into ws.
@@ -165,6 +167,10 @@ func (e *Engine) Eval(expr string, opts Options, ws *Workspace) (Result, error) 
 	}
 	if nestingExceeds(expr) {
 		ws.setWarning(tooDeepMessage)
+		return Result{Status: StatusTooLarge, Warning: ws.warningBytes()}, ErrTooLarge
+	}
+	if operatorRunExceeds(expr) {
+		ws.setWarning(tooManyOpsMessage)
 		return Result{Status: StatusTooLarge, Warning: ws.warningBytes()}, ErrTooLarge
 	}
 	if err := checkPolicy(expr, ws); err != nil {
@@ -240,4 +246,26 @@ func nestingExceeds(expr string) bool {
 		}
 	}
 	return false
+}
+
+// operatorRunExceeds bounds consecutive operator/punctuation runs; a long
+// run (e.g. thousands of '|' characters) also overflows libqalculate's
+// recursive parser.
+func operatorRunExceeds(expr string) bool {
+	run := 0
+	for i := 0; i < len(expr); i++ {
+		if isOperatorByte(expr[i]) {
+			run++
+			if run > MaxOperatorRun {
+				return true
+			}
+			continue
+		}
+		run = 0
+	}
+	return false
+}
+
+func isOperatorByte(b byte) bool {
+	return strings.IndexByte("+-*/^%&|~!<>=?:.,;\\", b) >= 0
 }

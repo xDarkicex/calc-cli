@@ -181,7 +181,35 @@ func isUnknownEquation(expr string, identEnd int, name string) bool {
 	if rhs < len(expr) && expr[rhs] == '=' {
 		return false
 	}
+	if rhsHasTopLevelEquals(expr, rhs) {
+		return false
+	}
 	return rhsReferencesIdent(expr, rhs, name)
+}
+
+func rhsHasTopLevelEquals(expr string, start int) bool {
+	depth := 0
+	for i := start; i < len(expr); {
+		b := expr[i]
+		if b == '"' || b == '\'' {
+			i = skipQuoted(expr, i, b)
+			continue
+		}
+		if b == '#' {
+			i = skipComment(expr, i)
+			continue
+		}
+		if delta := bracketDelta(b); delta != 0 {
+			depth = max(0, depth+delta)
+			i++
+			continue
+		}
+		if b == '=' && depth == 0 {
+			return true
+		}
+		i++
+	}
+	return false
 }
 
 func isUnknownVariableName(name string) bool {

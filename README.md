@@ -349,8 +349,13 @@ $ bin/calc --base 16 --bits 64 "(~0xFF) & 0xFFFFFFFFFFFFFFFF"
   real solution"; `x+1=x+1` fails as true for all real values. Use
   `sqrt(-1)` / `(-1)^0.5` for complex values.
 - `(-8)^(1/3)` returns the principal complex root rather than `-2`.
-- `limit(...)` currently fails with `invalid_expression`: libqalculate reports
-  `limit() is incomplete and unreliable.` as a warning, and warnings are fatal.
+- `limit(expression, value, variable[, direction])` evaluates limits:
+  `limit(sin(x)/x, 0, x)` -> `1`, `limit(1/x, 0, x, -1)` -> `-infinity`,
+  `limit(1/x, 0, x, 1)` -> `+infinity`. Direction defaults to two-sided (`0`);
+  `-1` is left and `+1` is right. An unresolved limit (`limit(1/x, 0, x)`)
+  fails with `invalid_expression` / "Unable to find limit." An invalid
+  variable argument (`limit(sin(x)/x, x, 0)`) fails with "Argument 3, Variable,
+  in limit() must be an unknown variable/symbol."
 - Symbolic results can be returned unevaluated (for example `0^0` -> `0^0`,
   `0 mod 0` -> `mod(0,0)`, `(-1)!` -> `factorial(-1)`, or an integral that
   cannot be evaluated). `approximate: false` does not mean the string is a
@@ -460,7 +465,10 @@ libqalculate version:
   misspellings become symbols instead of accidental unit products.
 - Interval arithmetic is disabled; approximate reals print as rounded decimals.
 - Warnings and errors from libqalculate are fatal. The command never returns a
-  result alongside a warning.
+  result alongside a warning. The one exception is the unconditional
+  `limit() is incomplete and unreliable.` advisory, which is suppressed on
+  success; actual limit failures (`Unable to find limit.`, invalid direction,
+  invalid variable) remain fatal.
 - Empty expressions and expressions that produce no result are rejected.
 - A timeout discards the partial result and returns `timeout`.
 - The following are blocked before libqalculate sees them, case-insensitively,
@@ -517,6 +525,7 @@ libqalculate works on arbitrary-precision integers. There is no implicit
 | --- | --- | --- |
 | Expression bytes | 8192 | `calc.MaxExpressionBytes` / `CALC_SHIM_MAX_EXPR` |
 | Expression nesting levels | 128 | `calc.MaxNestingDepth` / `CALC_SHIM_MAX_NESTING` |
+| Operator-run bytes | 128 | `calc.MaxOperatorRun` / `CALC_SHIM_MAX_OPERATOR_RUN` |
 | Result bytes | 65536 | `calc.MaxResultBytes` / `CALC_SHIM_MAX_RESULT` |
 | Parsed bytes | 16384 | `calc.MaxParsedBytes` / `CALC_SHIM_MAX_PARSED` |
 | Warning/message bytes | 4096 | `calc.MaxWarningBytes` / `CALC_SHIM_MAX_WARNING` |

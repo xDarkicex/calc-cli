@@ -160,6 +160,14 @@ func TestEvalCalculusAndAlgebra(t *testing.T) {
 		{name: "determinant", expr: "det([[1,2],[3,4]])", result: "-2"},
 		{name: "matrix inverse", expr: "inv([[1,2],[3,4]])", result: "[-2 1;1.5 -0.5]"},
 		{name: "max", expr: "max(3,7)", result: "7"},
+		{name: "limit", expr: "limit(sin(x)/x, 0, x)", result: "1"},
+		{name: "limit rational", expr: "limit((x^2-1)/(x-1), 1, x)", result: "2"},
+		{name: "limit left", expr: "limit(1/x, 0, x, -1)", result: "-infinity"},
+		{name: "limit right", expr: "limit(1/x, 0, x, 1)", result: "+infinity"},
+		{name: "limit square", expr: "limit(1/x^2, 0, x)", result: "+infinity"},
+		{name: "limit nested", expr: "2+limit(x^2, 2, x)", result: "6"},
+		{name: "limit uppercase", expr: "LIMIT(sin(x)/x, 0, x)", result: "1"},
+		{name: "limit e", expr: "limit((1+1/x)^x, infinity, x)", result: "2.7182818284590452353602874713527", approximate: true},
 	})
 }
 
@@ -204,8 +212,14 @@ func TestEvalErrors(t *testing.T) {
 	expectEvalError(t, "x+1=x+1", opts, ErrSyntax, StatusSyntax, "true for all real values")
 	expectEvalError(t, "x=(x)", opts, ErrSyntax, StatusSyntax, "true for all real values")
 	expectEvalError(t, "x^2=-1==0", opts, ErrSyntax, StatusSyntax, "no real solution")
+	expectEvalError(t, "limit(1/x, 0, x)", opts, ErrSyntax, StatusSyntax, "Unable to find limit")
+	expectEvalError(t, "limit(1/x, 0, x, 0)", opts, ErrSyntax, StatusSyntax, "Unable to find limit")
+	expectEvalError(t, "limit(sin(x)/x, x, 0)", opts, ErrSyntax, StatusSyntax, "Variable")
+	expectEvalError(t, "limit((x^2-1)/(x-1), x, 1)", opts, ErrSyntax, StatusSyntax, "Variable")
+	expectEvalError(t, "limit(1/x, 0, x, 2)", opts, ErrSyntax, StatusSyntax, "Direction")
 	expectEvalError(t, strings.Repeat("[", MaxNestingDepth+1)+"1", opts, ErrTooLarge, StatusTooLarge, "nesting")
 	expectEvalError(t, strings.Repeat("(", MaxNestingDepth+1)+"1"+strings.Repeat(")", MaxNestingDepth+1), opts, ErrTooLarge, StatusTooLarge, "nesting")
+	expectEvalError(t, strings.Repeat("|", MaxOperatorRun+1), opts, ErrTooLarge, StatusTooLarge, "operator run")
 	expectEvalError(t, strings.Repeat("1", MaxExpressionBytes+1), opts, ErrTooLarge, StatusTooLarge, "8192")
 }
 
@@ -340,6 +354,8 @@ func TestBlockedExpressions(t *testing.T) {
 		{"00=:", "assignment"},
 		{"2+2=:1", "assignment"},
 		{"1==:2", "assignment"},
+		{"x=A000 0000000000x=A000 0", "assignment"},
+		{"x=2x=3", "assignment"},
 		{"2+2\x01", "control"},
 		{"x\x01=7", "control"},
 		{"n\x01ow", "control"},
@@ -390,6 +406,21 @@ func TestDeterministicRepeats(t *testing.T) {
 		got, evalErr := eng.Eval("0xDEADBEEF xor 0xCAFEBABE", opts, ws)
 		if evalErr != nil || string(got.Result) != want {
 			t.Fatalf("repeat %d: result=%q err=%v, want %q", i, got.Result, evalErr, want)
+		}
+	}
+}
+
+func TestWarningConsistencyRepeats(t *testing.T) {
+	eng := New()
+	ws := NewWorkspace()
+	opts := DefaultOptions()
+	for i := range 3 {
+		res, err := eng.Eval("integrate(x0,%%%%x)", opts, ws)
+		if !errors.Is(err, ErrSyntax) || res.Status != StatusSyntax {
+			t.Fatalf("repeat %d: status=%s err=%v, want ErrSyntax", i, res.Status, err)
+		}
+		if !strings.Contains(string(res.Warning), "Misplaced operator") {
+			t.Fatalf("repeat %d: warning=%q, want misplaced operator", i, res.Warning)
 		}
 	}
 }
